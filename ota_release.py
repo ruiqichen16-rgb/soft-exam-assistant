@@ -126,6 +126,8 @@ def main():
         print("building content image", tag, flush=True)
         subprocess.run(["docker", "build", "-f", str(BASE / "Dockerfile.content"), "-t", tag, str(BASE)], check=True)
         subprocess.run(["docker", "push", tag], check=True)
+    if args.content or args.content_dockerhub or args.push_content:
+        (BASE / "CONTENT_VERSION").write_text(content_ver + "\n", encoding="utf-8")
     app_zip = make_app_zip(app_ver)
     app_sha = sha256(app_zip)
     content_zip = None

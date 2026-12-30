@@ -1,0 +1,78 @@
+name: CI & OTA Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "tests/**"
+      - "tools/**"
+      - "CONTENT_VERSION"
+      - ".github/workflows/ci-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ota-release-main
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Core verification (compile + scope + redo + manifest)
+        run: python tests/ci_test.py
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve monotonic version
+        id: ver
+        shell: bash
+        run: |
+          BASE=$(tr -d '\r\n' < app/VERSION)
+          git fetch --tags --force
+          CAND="$BASE"
+          if git ls-remote --tags origin "refs/tags/v$CAND" | grep -q .; then
+            CAND="${BASE}.${GITHUB_RUN_NUMBER}"
+            N=1
+            while git ls-remote --tags origin "refs/tags/v$CAND" | grep -q .; do
+              CAND="${BASE}.${GITHUB_RUN_NUMBER}.${N}"
+              N=$((N+1))
+            done
+          fi
+          echo "version=$CAND" >> "$GITHUB_OUTPUT"
+          echo "Effective version: $CAND"
+
+      - name: Build app zip + manifest
+        env:
+          REL_VERSION: ${{ steps.ver.outputs.version }}
+          REL_NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          python tools/ci_build_release.py --version "$REL_VERSION" --notes "$REL_NOTES"
+
+      - name: Publish GitHub Release (manifest in body)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release create "v${REL_VERSION}" "dist/app-${REL_VERSION}.zip" \
+            --title "v${REL_VERSION}" \
+            --notes-file dist/manifest.json \
+            --target "${GITHUB_SHA}"
+          echo "Published v${REL_VERSION}"
