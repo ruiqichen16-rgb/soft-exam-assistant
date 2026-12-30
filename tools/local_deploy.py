@@ -77,17 +77,8 @@ def main():
     log(f"remote main updated to {head[:7]}")
     tok = token()
     base_ver = (BASE / "app" / "VERSION").read_text(encoding="utf-8").strip()
-    # resolve version avoiding existing tag
-    ver = base_ver
-    for _ in range(5):
-        try:
-            api("GET", f"https://api.github.com/repos/{REPO}/git/ref/tags/v{ver}", tok)
-            ver = f"{base_ver}.{time.strftime('%Y%m%d%H%M%S')}"
-            time.sleep(1)
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                break
-            raise
+    ver = subprocess.run([sys.executable, str(BASE / "tools" / "resolve_version.py"), base_ver],
+                         cwd=str(BASE), capture_output=True, text=True).stdout.strip() or base_ver
     log(f"version={ver}")
     outdir = BASE / "dist"
     if (outdir / f"app-{ver}.zip").exists():

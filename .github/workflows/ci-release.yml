@@ -43,21 +43,12 @@ jobs:
 
       - name: Resolve monotonic version
         id: ver
-        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          BASE=$(tr -d '\r\n' < app/VERSION)
-          git fetch --tags --force
-          CAND="$BASE"
-          if git ls-remote --tags origin "refs/tags/v$CAND" | grep -q .; then
-            CAND="${BASE}.${GITHUB_RUN_NUMBER}"
-            N=1
-            while git ls-remote --tags origin "refs/tags/v$CAND" | grep -q .; do
-              CAND="${BASE}.${GITHUB_RUN_NUMBER}.${N}"
-              N=$((N+1))
-            done
-          fi
-          echo "version=$CAND" >> "$GITHUB_OUTPUT"
-          echo "Effective version: $CAND"
+          V=$(python tools/resolve_version.py)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Effective version: $V"
 
       - name: Build app zip + manifest
         env:
