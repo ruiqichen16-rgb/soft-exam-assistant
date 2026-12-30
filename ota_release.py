@@ -111,13 +111,21 @@ def upload_asset(token, rid, path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--notes", default="")
-    ap.add_argument("--content", action="store_true", help="同时生成并上传素材包")
+    ap.add_argument("--content", action="store_true", help="同时生成并上传素材包到 GitHub Release")
+    ap.add_argument("--content-dockerhub", action="store_true", help="素材走 Docker Hub 内容镜像（不传 GitHub）；同时更新 manifest")
+    ap.add_argument("--push-content", action="store_true", help="先 docker build/push 素材内容镜像 crqqq/soft-exam-assistant-content:content-<cver>，再发 release（隐含 --content-dockerhub）")
     ap.add_argument("--draft", action="store_true")
     args = ap.parse_args()
     token = get_token()
     app_ver = (BASE / "app" / "VERSION").read_text(encoding="utf-8").strip()
     content_ver = (BASE / "content" / "VERSION").read_text(encoding="utf-8").strip()
     print("release app", app_ver, "content", content_ver)
+    if args.push_content:
+        args.content_dockerhub = True
+        tag = f"crqqq/soft-exam-assistant-content:content-{content_ver}"
+        print("building content image", tag, flush=True)
+        subprocess.run(["docker", "build", "-f", str(BASE / "Dockerfile.content"), "-t", tag, str(BASE)], check=True)
+        subprocess.run(["docker", "push", tag], check=True)
     app_zip = make_app_zip(app_ver)
     app_sha = sha256(app_zip)
     content_zip = None
@@ -148,6 +156,10 @@ def main():
     }
     if content_zip is not None:
         manifest.update({"content_asset": content_zip.name, "content_sha256": content_sha})
+    if args.content_dockerhub:
+        manifest.update({"content_source": "dockerhub",
+                         "content_repo": "crqqq/soft-exam-assistant-content",
+                         "content_tag": f"content-{content_ver}"})
     api("PATCH", f"{API}/releases/{rid}", token, {"body": json.dumps(manifest, ensure_ascii=False)})
     print("release published:", rel.get("html_url"))
     print("manifest:", json.dumps(manifest, ensure_ascii=False))

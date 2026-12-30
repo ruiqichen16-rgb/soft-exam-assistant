@@ -121,6 +121,76 @@ def _copy_tree_over(src, dst, skip_top=()):
             shutil.copy2(p, target)
 
 
+
+
+def _bearer_get(url, token):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Authorization": "Bearer " + token,
+                                                "Accept": "application/vnd.docker.distribution.manifest.v2+json,"
+                                                          "application/vnd.oci.image.manifest.v1+json,"
+                                                          "application/vnd.docker.distribution.manifest.list.v2+json,"
+                                                          "application/vnd.oci.image.index.v1+json"})
+    return urllib.request.urlopen(req, timeout=90)
+
+
+def _dockerhub_fetch_content(repo, tag, staging, progress=None):
+    """从 Docker Hub Registry v2 匿名拉取 content 镜像层到 staging，返回含 plan.json 的目录。"""
+    import tarfile, urllib.parse
+    staging = Path(staging); staging.mkdir(parents=True, exist_ok=True)
+    q = urllib.parse.urlencode({"service": "registry.docker.io", "scope": f"repository:{repo}:pull"})
+    tok = _http_json("https://auth.docker.io/token?" + q, timeout=30).get("token")
+    if not tok:
+        raise RuntimeError("Docker Hub 匿名 token 获取失败")
+    with _bearer_get(f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}", tok) as r:
+        man = json.loads(r.read().decode("utf-8"))
+    if man.get("manifests"):
+        # OCI/Docker manifest list：内容层与架构无关，取第一个子 manifest 再读 layers
+        subs = man.get("manifests") or []
+        if not subs:
+            raise RuntimeError("Docker Hub manifest list 为空")
+        sub_dig = str(subs[0].get("digest") or "")
+        with _bearer_get(f"https://registry-1.docker.io/v2/{repo}/manifests/{sub_dig}", tok) as r:
+            man = json.loads(r.read().decode("utf-8"))
+    layers = man.get("layers") or []
+    if not layers:
+        raise RuntimeError("Docker Hub 内容镜像没有 layers")
+    for idx, layer in enumerate(layers):
+        dig = str(layer.get("digest") or "")
+        if not dig.startswith("sha256:"):
+            raise RuntimeError("invalid layer digest")
+        size = int(layer.get("size") or 0)
+        url = f"https://registry-1.docker.io/v2/{repo}/blobs/{dig}"
+        dest = staging / f"layer_{idx}.tar.gz"
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Authorization": "Bearer " + tok})
+        got = 0; last = 0
+        with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
+            while True:
+                b = r.read(256 * 1024)
+                if not b: break
+                f.write(b); got += len(b)
+                now = time.time()
+                if progress and (now - last >= 0.8):
+                    last = now
+                    pct = int(got * 100 / size) if size else 0
+                    progress(pct, f"下载 Docker Hub 素材 {got // (1024*1024)}/{max(1,size // (1024*1024))}MB")
+        h = hashlib.sha256()
+        with open(dest, "rb") as f:
+            for b in iter(lambda: f.read(1024 * 512), b""):
+                h.update(b)
+        if "sha256:" + h.hexdigest() != dig:
+            raise RuntimeError("Docker Hub layer 校验失败")
+        with tarfile.open(dest, "r:*") as tf:
+            try:
+                tf.extractall(staging, filter="data")
+            except TypeError:
+                tf.extractall(staging)
+        dest.unlink(missing_ok=True)
+    if (staging / "content" / "plan.json").exists():
+        return staging / "content"
+    if (staging / "plan.json").exists():
+        return staging
+    raise RuntimeError("Docker Hub 素材层内未找到 plan.json")
+
+
 def apply_update(info, progress=None):
     """下载并应用更新。只改 /app 代码与 /app/content 素材，保留 /app/data 全部用户数据。"""
     manifest = info.get("manifest") or {}
@@ -152,19 +222,24 @@ def apply_update(info, progress=None):
             if not (app_stage / "plan_app.py").exists():
                 raise RuntimeError("程序包内容不完整（缺 plan_app.py）")
         if content_changed:
-            cn = manifest.get("content_asset") or f"content-{latest_content}.zip"
-            asset = assets.get(cn)
-            if not asset:
-                raise RuntimeError(f"Release 缺少素材包 {cn}")
-            zp = tmp / cn
-            _download_asset(asset, zp, progress, "素材包")
-            want = str(manifest.get("content_sha256") or "").lower()
-            if want and _sha256(zp).lower() != want:
-                raise RuntimeError("素材包 SHA256 校验失败")
-            content_stage = tmp / "content_stage"
-            _safe_extract(zp, content_stage)
+            if str(manifest.get("content_source") or "").lower() == "dockerhub":
+                repo = manifest.get("content_repo") or "crqqq/soft-exam-assistant-content"
+                tag = manifest.get("content_tag") or f"content-{latest_content}"
+                content_stage = _dockerhub_fetch_content(repo, tag, tmp / "content_stage", progress)
+            else:
+                cn = manifest.get("content_asset") or f"content-{latest_content}.zip"
+                asset = assets.get(cn)
+                if not asset:
+                    raise RuntimeError(f"Release 缺少素材包 {cn}")
+                zp = tmp / cn
+                _download_asset(asset, zp, progress, "素材包")
+                want = str(manifest.get("content_sha256") or "").lower()
+                if want and _sha256(zp).lower() != want:
+                    raise RuntimeError("素材包 SHA256 校验失败")
+                content_stage = tmp / "content_stage"
+                _safe_extract(zp, content_stage)
             if not (content_stage / "plan.json").exists():
-                raise RuntimeError("素材包内容不完整（缺 plan.json）")
+                raise RuntimeError("素材内容不完整（缺 plan.json）")
         # 应用程序（不覆盖 content / data / _ota*）
         if app_stage is not None:
             _copy_tree_over(app_stage, APP_DIR, skip_top=("content", "data"))
