@@ -132,32 +132,47 @@ def _bearer_get(url, token):
     return urllib.request.urlopen(req, timeout=90)
 
 
-def _dockerhub_fetch_content(repo, tag, staging, progress=None):
-    """从 Docker Hub Registry v2 匿名拉取 content 镜像层到 staging，返回含 plan.json 的目录。"""
-    import tarfile, urllib.parse
-    staging = Path(staging); staging.mkdir(parents=True, exist_ok=True)
-    q = urllib.parse.urlencode({"service": "registry.docker.io", "scope": f"repository:{repo}:pull"})
-    tok = _http_json("https://auth.docker.io/token?" + q, timeout=30).get("token")
-    if not tok:
-        raise RuntimeError("Docker Hub 匿名 token 获取失败")
+def _dh_manifest_layers(repo, tag, tok):
     with _bearer_get(f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}", tok) as r:
         man = json.loads(r.read().decode("utf-8"))
     if man.get("manifests"):
-        # OCI/Docker manifest list：内容层与架构无关，取第一个子 manifest 再读 layers
         subs = man.get("manifests") or []
         if not subs:
             raise RuntimeError("Docker Hub manifest list 为空")
         sub_dig = str(subs[0].get("digest") or "")
         with _bearer_get(f"https://registry-1.docker.io/v2/{repo}/manifests/{sub_dig}", tok) as r:
             man = json.loads(r.read().decode("utf-8"))
-    layers = man.get("layers") or []
+    return man.get("layers") or []
+
+
+def _dockerhub_fetch_content(repo, tag, staging, progress=None, prev_tag=None, base_dir=None):
+    """从 Docker Hub Registry v2 匿名拉取 content 镜像层到 staging，返回含 plan.json 的目录。
+    prev_tag/base_dir：若新镜像是在上一版内容镜像上加层构建，可跳过与上一版相同 digest 的层，直接用本地 content 副本叠加新层。"""
+    import tarfile, urllib.parse
+    staging = Path(staging); staging.mkdir(parents=True, exist_ok=True)
+    q = urllib.parse.urlencode({"service": "registry.docker.io", "scope": f"repository:{repo}:pull"})
+    tok = _http_json("https://auth.docker.io/token?" + q, timeout=30).get("token")
+    if not tok:
+        raise RuntimeError("Docker Hub 匿名 token 获取失败")
+    layers = _dh_manifest_layers(repo, tag, tok)
     if not layers:
         raise RuntimeError("Docker Hub 内容镜像没有 layers")
+    skip = set()
+    if prev_tag and base_dir and Path(base_dir).exists():
+        try:
+            prev_layers = _dh_manifest_layers(repo, prev_tag, tok)
+            skip = {str(x.get("digest") or "") for x in prev_layers}
+            if skip:
+                shutil.copytree(base_dir, staging / "content", dirs_exist_ok=True)
+        except Exception:
+            skip = set()
     for idx, layer in enumerate(layers):
         dig = str(layer.get("digest") or "")
         if not dig.startswith("sha256:"):
             raise RuntimeError("invalid layer digest")
         size = int(layer.get("size") or 0)
+        if dig in skip:
+            continue
         url = f"https://registry-1.docker.io/v2/{repo}/blobs/{dig}"
         dest = staging / f"layer_{idx}.tar.gz"
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Authorization": "Bearer " + tok})
@@ -225,7 +240,8 @@ def apply_update(info, progress=None):
             if str(manifest.get("content_source") or "").lower() == "dockerhub":
                 repo = manifest.get("content_repo") or "crqqq/soft-exam-assistant-content"
                 tag = manifest.get("content_tag") or f"content-{latest_content}"
-                content_stage = _dockerhub_fetch_content(repo, tag, tmp / "content_stage", progress)
+                content_stage = _dockerhub_fetch_content(repo, tag, tmp / "content_stage", progress,
+                                                          prev_tag=f"content-{cur_content}", base_dir=CONTENT_DIR)
             else:
                 cn = manifest.get("content_asset") or f"content-{latest_content}.zip"
                 asset = assets.get(cn)
