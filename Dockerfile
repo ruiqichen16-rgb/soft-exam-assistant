@@ -6,7 +6,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates \
         xvfb x11vnc novnc websockify \
         libtk8.6 libtcl8.6 \
         fonts-noto-cjk fonts-dejavu-core \

@@ -7,7 +7,7 @@
 写入 manifest JSON 到 release body，并上传 assets。Token 从环境变量 GITHUB_TOKEN
 或本机 Git Credential Manager（github.com）读取，不落盘。
 """
-import os, sys, json, zipfile, hashlib, subprocess, argparse, time, urllib.request
+import os, sys, json, zipfile, hashlib, subprocess, argparse, time, urllib.request, urllib.error
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -98,6 +98,7 @@ def upload_asset(token, rid, path):
             api("DELETE", f"{API}/releases/assets/{a['id']}", token)
     size = path.stat().st_size
     h = {"Authorization": "Bearer " + token, "Content-Type": "application/octet-stream",
+         "Content-Length": str(size),
          "User-Agent": "SoftExamRelease/1.0", "Accept": "application/vnd.github+json"}
     req = urllib.request.Request(f"{UPLOADS}/{rid}/assets?name={name}", data=open(path, "rb"), headers=h, method="POST")
     print(f"  uploading {name} ({size/1024/1024:.1f} MB)...", flush=True)
@@ -124,9 +125,12 @@ def main():
         content_zip = make_content_zip(content_ver)
         content_sha = sha256(content_zip)
     # create release
-    st, rel = api("POST", f"{API}/releases", token, {
-        "tag_name": "v" + app_ver, "name": f"v{app_ver}", "body": "{}",
-        "draft": args.draft, "prerelease": False})
+    try:
+        st, rel = api("POST", f"{API}/releases", token, {
+            "tag_name": "v" + app_ver, "name": f"v{app_ver}", "body": "{}",
+            "draft": args.draft, "prerelease": False})
+    except SystemExit:
+        st, rel = api("GET", f"{API}/releases/tags/v{app_ver}", token)
     rid = rel["id"]
     try:
         upload_asset(token, rid, app_zip)
