@@ -48,3 +48,8 @@ docker compose up --build -d
 ## 分支与版本
 - 分支：`main`（唯一部署分支）。
 - 回滚：在 GitHub Releases 回退旧 tag / 容器端改 compose 镜像或回滚 `/app/content.bak`；或 `git revert` 后 push 自动发布新版本。
+
+## 本地 pre-push 兜底（GitHub Actions 排队/不可用时）
+- 仓库提供 `hooks/pre-push`：`git push` 时先同步跑 `tests/ci_test.py`（失败则阻止推送），通过后后台启动 `tools/local_deploy.py`，等待远端收到提交后自动构建 app zip + manifest 并创建 GitHub Release（素材仍走 Docker Hub manifest）。
+- 本机安装一次：`cp hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push`。
+- 这样即使 GitHub Actions 暂时排队，本地 `git push` 仍会自动完成验证与部署；Actions 恢复后由 `.github/workflows/ci-release.yml` 正常执行。

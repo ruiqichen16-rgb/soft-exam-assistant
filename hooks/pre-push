@@ -1,0 +1,17 @@
+#!/bin/sh
+# 本地 pre-push：同步跑核心验证；通过后后台等待 push 完成并自动部署（GitHub Actions 兜底）。
+# 安装：cp hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+PY="E:/Python314/python.exe"
+[ -x "$PY" ] || PY="python"
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT" || exit 0
+MAIN_PUSH=0
+while read local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main) MAIN_PUSH=1 ;;
+  esac
+done
+[ "$MAIN_PUSH" = "1" ] || exit 0
+"$PY" tests/ci_test.py || exit 1
+( nohup "$PY" tools/local_deploy.py >/dev/null 2>&1 & ) &
+exit 0
