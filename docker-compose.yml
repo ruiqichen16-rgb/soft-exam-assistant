@@ -1,0 +1,17 @@
+services:
+  soft-exam:
+    build: .
+    image: soft-exam-assistant:latest
+    container_name: soft-exam-assistant
+    ports:
+      - "6080:6080"
+    volumes:
+      - soft-exam-app:/app
+      - soft-exam-data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+    restart: unless-stopped
+
+volumes:
+  soft-exam-app:
+  soft-exam-data:
