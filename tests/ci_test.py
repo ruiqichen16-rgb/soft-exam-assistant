@@ -39,6 +39,7 @@ ck("intro-only excluded", PL.plan_scope(day2)[0] == [8], str(PL.plan_scope(day2)
 tmp = Path(tempfile.mkdtemp(prefix="ota_ci_"))
 try:
     for m in PS.MODES: PS.connect(tmp, m).close()
+    ck("custom mode", "custom" in PS.MODES and (tmp / "practice_custom.db").exists(), str(PS.MODES))
     PS.record(tmp, "daily", "2026-12-30", "Q1", "B", False, "set")
     st1 = PS.stats(tmp, "daily")
     w1 = PS.today_wrong_ids(tmp, "2026-12-30")

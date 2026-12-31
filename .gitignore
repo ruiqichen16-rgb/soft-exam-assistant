@@ -7,3 +7,5 @@ dist/
 *.log
 *.zip
 .DS_Store
+qa_images/*
+!qa_images/.gitkeep

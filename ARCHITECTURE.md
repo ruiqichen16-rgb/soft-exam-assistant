@@ -37,7 +37,7 @@ macOS Docker Desktop
 ### 内容与用户数据边界（关键不变量）
 
 - **内容（随 OTA 更新，镜像内构建/发布）**：`plan.json`、`question_bank.json`、`question_bank.db`、`chapter_meta.json`、`reading_notes.json`、`questions/`、`pages/`、`ocr_boxes/`、`ocr_text/`。
-- **用户数据（持久卷 `/app/data`，任何更新不得覆盖）**：`progress/`、`practice_daily/random/chapter/recent.db`、`records.db`、`memory.db`、`profile/learning_profile.md`、`tutor/`、`analysis/`、`daily_extra/`、`logs/`、`inbox/`、`outbox/`、`reading/`、`llm_config.json`、`adjustments.json`、`schedule_state.json`。
+- **用户数据（持久卷 `/app/data`，任何更新不得覆盖）**：`progress/`、`practice_daily/random/chapter/recent/custom.db`、`records.db`、`memory.db`、`profile/learning_profile.md`、`tutor/`、`analysis/`、`daily_extra/`、`logs/`、`inbox/`、`outbox/`、`reading/`、`qa_images/`、`llm_config.json`、`adjustments.json`、`schedule_state.json`。
 - `entrypoint.sh` 每次启动：
   1. `/app/plan_app.py` 不存在时从 `/opt/app-seed/` 铺满（首次）。
   2. `/app/data` 缺失的默认文件从 `/opt/defaults/` 补齐（不覆盖已有）。
@@ -52,13 +52,13 @@ macOS Docker Desktop
 |---|---|
 | `app/plan_app.py` | Tk 主窗口 `PlanApp`。顶部模块切换（三周快速上手/进阶刷题）、计划展示与打卡、动态排期接入、完成今日/累计分析（内嵌 LLM）、阅读 PDF 生成入口、OTA 按钮与轮询、卡片统计、`main_split` PanedWindow 可拖动分析区。 |
 | `app/schedule_engine.py` | 动态排期。按实际完成（`progress/*.json` 有内容）映射内容单元 `unit_date`；周末默认休息、`force_dates` 可强制；`plan.json` 的日期是内容单元键，不等于实际日期。 |
-| `app/practice_store.py` | 4 个独立 SQLite：`practice_daily/random/chapter/recent.db`。表 `seen(qid,first_chosen,first_correct,ever_wrong,times,last_chosen,last_correct...)`、`attempts(...,set_id)`、daily 额外 `daily_sets(date,unit_date,qids_json,extra_json)`、`meta`。关键语义：`record(..., redo=True)` 不改 `first_correct`/`ever_wrong`，attempts 的 `set_id` 加 `REDO|` 前缀并由 `today_wrong_ids`/`wrong_details(date)` 排除。旧 `practice_history.json` 由 `migrate_legacy` 一次迁移。 |
+| `app/practice_store.py` | 5 个独立 SQLite：`practice_daily/random/chapter/recent/custom.db`（custom=综合出题）。表 `seen(qid,first_chosen,first_correct,ever_wrong,times,last_chosen,last_correct...)`、`attempts(...,set_id)`、daily 额外 `daily_sets(date,unit_date,qids_json,extra_json)`、`meta`。关键语义：`record(..., redo=True)` 不改 `first_correct`/`ever_wrong`，attempts 的 `set_id` 加 `REDO|` 前缀并由 `today_wrong_ids`/`wrong_details(date)` 排除。旧 `practice_history.json` 由 `migrate_legacy` 一次迁移。 |
 | `app/practice_logic.py` | 题目范围解析：`plan_scope(day)` 返回（实质章节，具体小节行，04 书页码范围）。规则：精读中只有带 `X.Y` 具体小节的章节算学习范围，只有“章首/考情/概要/附录”的章节不算；无精读章节时回退刷题/专项“第N章”；04 页码来自刷题/专项的 `pNN–pMM`。`today_qids()` 生成每日基础题（仅 `multi=0` 且有答案；若有实质章节则与刷题章节交集；按页范围过滤；每日最多 20）。 |
-| `app/practice_gui.py` | 写题窗口 `PracticeWindow`：板块 home、随机/按章/近三年/错题本、每日题与回看模式、AI 加题、加题范围约束、按轮正确率，支持 `tag`（today/extra/redo/redo_all）。核心流程：全部完成→`start_today` 进 `review_mode`（只读回看，不写记录）；有未做→只做未做；每题可“重做本题”，顶部“重做全部”；`_poll_extra` 成功后直接 `start_session(new_qids, tag="extra")`。 |
+| `app/practice_gui.py` | 写题窗口 `PracticeWindow`：板块 home（daily/random/chapter/recent/custom）、随机/按章/近三年/综合出题/错题本、每日题与回看模式、AI 加题、加题范围约束、按轮正确率，支持 `tag`（today/extra/redo/redo_all）。错题本入口全部用 `start_review_session` 默认回顾（只读首答/解析），点“重做本题/重做全部”才 `start_session` 等待作答；`_redo_all_today` 使用当前 session；综合出题 `sample_custom(sel, 20|40)` 从勾选章节的可用题随机抽题，独立 `custom` 库。 |
 | `app/advanced_gui.py` | “进阶刷题”页：统计卡（已练/累计错题/活跃板块/错题章节）、错题图谱 Canvas、画像面板、AI 更新画像/错题图谱、入口按钮。 |
 | `app/annot_reading.py` | PyMuPDF 页面批注：黄色高亮 + 行尾 `Text` 便签（无 FreeText）；`reading_notes.json` 锚点在 OCR 行框中匹配；`add_point_note` 供计划模式精确批注。 |
 | `app/qa_gui.py` | 问答窗口 `QAWindow`：新建会话、读取计划/近7天打卡/做题统计/最近分析作为快照、写 `tutor/outbox`、追加学习画像/记忆。 |
-| `app/review_gui.py` | 复盘窗口 `ReviewWindow`：今日错题汇总（不写每日正确率）、调用 LLM 生成 6 段 1200–1800 字“知识点精讲”报告，追加画像。 |
+| `app/review_gui.py` | 复盘窗口 `ReviewWindow`：今日错题汇总（不写每日正确率）、调用 LLM 生成 6 段 1200–1800 字“知识点精讲”报告并追加画像；提示词禁止面向学生正文出现 Q 编号/题号（qid 仅内部画像溯源），`strip_qids()` 对生成报告/追问再做一次清理。 |
 | `app/llm_client.py` | 内嵌 OpenAI 兼容客户端（仅标准库 urllib）。配置 `data/llm_config.json`：`base_url` 默认 `https://opencode.ai/zen/go/v1`、`model` 默认 `deepseek-v4.1-flash`、`reasoning=high`、`api_key`、`timeout`、`session_id`；必需头 `x-opencode-session`；`chat/chat_json/test_connection`。 |
 | `app/memory_store.py` | `data/memory.db`：`memories(kind,content,tags,source,created_at)` 与 `messages(session,ts,role,content)`；中文二元组关键词检索。 |
 | `app/settings_gui.py` | API 设置弹窗：Key/URL/模型/推理（锁 high）/测试连接/保存。 |
@@ -176,10 +176,10 @@ tail -20 .git/local_deploy.log
 4. **素材改动**：更新 `content/VERSION` → 推 Docker Hub 内容镜像（建议基于旧内容镜像叠层以利用层跳过）→ 更新 `CONTENT_VERSION` → 提交推送；manifest 指向新 `content-<cver>`。
 5. **改数据规则时守住不变量**：
    - 旧卷迁移幂等、`/app/data` 用户数据绝不被覆盖；
-   - 每日任务不显示正确率；随机/近三年按轮且 `start_session` 清零；
+   - 每日任务不显示正确率；随机/近三年按轮且 `start_session` 清零；综合出题（custom）独立库、20/40 题、自选章节；错题本入口默认回顾、需主动点重做；
    - `redo=True` 不写 `ever_wrong`/今日错题/首答；
    - `plan_scope` 仅实质小节章节（无章首/附录）；`today_qids`/加题候选过滤 multi 与空答案；
-   - 复盘/分析提示禁止每日正确率，复盘需含知识点精讲。
+   - 复盘/分析提示禁止每日正确率，复盘需含知识点精讲；面向学生复盘正文禁 Q 编号/题号（内部画像/记忆可留 qid），`strip_qids` 兜底。
 6. **交付包**：重建 `软考学习助手-Docker-Mac版.zip`（排除 `.git`、`dist`、`_release`、`__pycache__`、`*.pyc`、日志）并确认 `app/VERSION` 与 `CONTENT_VERSION`。
 7. **已知环境坑**：
    - 本机 Docker 常用命令 `docker`（Desktop 29.x）；Git 用 `E:/Git/cmd/git.exe`（Hermes 内置 git 的 credential helper 不同）；GitHub token 来自 Git Credential Manager；Docker Hub 来自 `docker login` credential store。

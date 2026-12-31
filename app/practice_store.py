@@ -5,9 +5,10 @@
 import json, sqlite3, datetime
 from pathlib import Path
 
-MODES = ["daily", "random", "chapter", "recent"]
+MODES = ["daily", "random", "chapter", "recent", "custom"]
 DBFILES = {"daily": "practice_daily.db", "random": "practice_random.db",
-           "chapter": "practice_chapter.db", "recent": "practice_recent.db"}
+           "chapter": "practice_chapter.db", "recent": "practice_recent.db",
+           "custom": "practice_custom.db"}
 
 
 def now_iso():

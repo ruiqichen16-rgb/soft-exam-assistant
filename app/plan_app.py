@@ -1017,7 +1017,7 @@ class PlanApp:
             lines.append("（每日任务题库数据读取失败）")
         try:
             stats = []
-            for m in ("random", "chapter", "recent"):
+            for m in ("random", "chapter", "recent", "custom"):
                 st = PS.stats(DATA_DIR, m)
                 if m in ("random", "recent"):
                     acc = f"{st['accuracy']*100:.0f}%" if st["accuracy"] is not None else "—"

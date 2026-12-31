@@ -12,8 +12,8 @@ mkdir -p /app/content
 
 # 2) 用户数据卷：/app/data（进度/错题/画像/记忆/AI 分析/配置）——永远不覆盖已有文件
 mkdir -p /app/data /app/data/analysis /app/data/daily_extra /app/data/inbox /app/data/logs \
-         /app/data/outbox /app/data/progress /app/data/reading /app/data/profile /app/data/tutor
-for f in llm_config.json adjustments.json practice_daily.db practice_random.db practice_chapter.db practice_recent.db; do
+         /app/data/outbox /app/data/progress /app/data/reading /app/data/profile /app/data/tutor /app/data/qa_images
+for f in llm_config.json adjustments.json practice_daily.db practice_random.db practice_chapter.db practice_recent.db practice_custom.db; do
   if [ ! -f "/app/data/$f" ] && [ -f "/opt/defaults/$f" ]; then
     cp -a "/opt/defaults/$f" "/app/data/$f"
   fi

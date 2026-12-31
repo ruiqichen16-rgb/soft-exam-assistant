@@ -17,8 +17,8 @@ from memory_store import MemoryStore
 
 FONT = "Noto Sans CJK SC"
 APP_DIR = Path(__file__).resolve().parent
-MODE_NAMES = {"daily": "每日任务题库", "random": "随机题库", "chapter": "按章练习", "recent": "近三年真题"}
-MODE_COLORS = {"daily": "#2563EB", "random": "#0D9488", "chapter": "#D97706", "recent": "#7C3AED"}
+MODE_NAMES = {"daily": "每日任务题库", "random": "随机题库", "chapter": "按章练习", "recent": "近三年真题", "custom": "综合出题"}
+MODE_COLORS = {"daily": "#2563EB", "random": "#0D9488", "chapter": "#D97706", "recent": "#7C3AED", "custom": "#BE185D"}
 
 
 
@@ -247,7 +247,7 @@ class PracticeWindow:
         if not qs:
             messagebox.showinfo("今日错题本", "今天还没有错题。")
             return
-        self.start_session(qs, "今日错题本（每日任务）")
+        self.start_review_session(qs, "今日错题本（每日任务）· 回顾")
 
     def start_daily_cum_wrongs(self):
         self.mode = "daily"; self._refresh_stat()
@@ -256,7 +256,7 @@ class PracticeWindow:
         if not qs:
             messagebox.showinfo("累计错题本", "每日任务还没有错题。")
             return
-        self.start_session(qs, "累计错题本（每日任务）")
+        self.start_review_session(qs, "累计错题本（每日任务）· 回顾")
 
     def start_random(self):
         self.mode = "random"; self._refresh_stat()
@@ -270,7 +270,7 @@ class PracticeWindow:
         if not qs:
             messagebox.showinfo("错题本", "这个板块还没有错题。")
             return
-        self.start_session(qs, f"{MODE_NAMES[mode]}错题本")
+        self.start_review_session(qs, f"{MODE_NAMES[mode]}错题本 · 回顾")
 
     def start_recent(self):
         self.mode = "recent"; self._refresh_stat()
@@ -325,10 +325,75 @@ class PracticeWindow:
             cmb.pack(side="left")
             RoundButton(row, text="开始按章练习", command=self.start_by_chapter, font=self._f(10, True), bg=MODE_COLORS["chapter"], fg="#FFFFFF", padx=14, pady=6).pack(side="left", padx=(8, 0))
             RoundButton(row, text=f"按章错题本（{PS.stats(self.data_dir,'chapter')['wrong']}）", command=lambda: self.start_mode_wrongs("chapter"), font=self._f(10), bg="#B91C1C", fg="#FFFFFF", padx=12, pady=6).pack(side="left", padx=(8, 0))
+        elif m == "custom":
+            self._simple_home("综合出题（自选章节）", "自由选择章节与题量（20/40 题），从所选章节内随机抽题；独立数据库与错题本，不影响每日任务统计。", 
+                              lambda r: RoundButton(r, text="开始综合出题", command=self.open_custom_dialog, font=self._f(11, True), bg=MODE_COLORS["custom"], fg="#FFFFFF", padx=16, pady=7).pack(side="left"),
+                              lambda r: RoundButton(r, text=f"综合出题错题本（{PS.stats(self.data_dir,'custom')['wrong']}）", command=lambda: self.start_mode_wrongs("custom"), font=self._f(10), bg="#B91C1C", fg="#FFFFFF", padx=12, pady=7).pack(side="left", padx=(8, 0)))
         elif m == "recent":
             self._simple_home("近三年真题", f"2024–2026 年真题共 {len(self._recent_list())} 题；独立数据库/正确率/错题本，不计入每日任务累计错题本。",
                               lambda r: RoundButton(r, text="开始近三年真题", command=self.start_recent, font=self._f(11, True), bg=MODE_COLORS["recent"], fg="#FFFFFF", padx=16, pady=7).pack(side="left"),
                               lambda r: RoundButton(r, text=f"近三年错题本（{PS.stats(self.data_dir,'recent')['wrong']}）", command=lambda: self.start_mode_wrongs("recent"), font=self._f(10), bg="#B91C1C", fg="#FFFFFF", padx=12, pady=7).pack(side="left", padx=(8, 0)))
+
+    def sample_custom(self, sel_chapters, n):
+        sel = set(int(x) for x in sel_chapters)
+        pool = [q for q in self.qb if int(q.get("chapter", 0) or 0) in sel and (not q.get("multi")) and q.get("answer")]
+        if len(pool) < n:
+            return None, len(pool)
+        return random.sample(pool, n), len(pool)
+
+    def open_custom_dialog(self):
+        top = tk.Toplevel(self.win)
+        top.title("综合出题（自选章节）")
+        top.geometry("620x640")
+        top.configure(bg="#ECF3FC")
+        top.transient(self.win)
+        tk.Label(top, text="综合出题 · 自选章节", font=self._f(15, True), bg="#ECF3FC", fg="#831843").pack(anchor="w", padx=18, pady=(14, 2))
+        tk.Label(top, text="选择出题数量和章节（可多选）；从所选章节的可用题目中随机抽题。", font=self._f(9.5), bg="#ECF3FC", fg="#475569").pack(anchor="w", padx=18)
+        row = tk.Frame(top, bg="#ECF3FC"); row.pack(fill="x", padx=18, pady=(10, 2))
+        tk.Label(row, text="题量：", font=self._f(10, True), bg="#ECF3FC").pack(side="left")
+        cnt_var = tk.IntVar(value=20)
+        for n in (20, 40):
+            tk.Radiobutton(row, text=f"{n} 题", variable=cnt_var, value=n, bg="#ECF3FC", activebackground="#ECF3FC", font=self._f(10)).pack(side="left", padx=(6, 12))
+        counts = {}
+        for q in self.qb:
+            if q.get("multi") or not q.get("answer"):
+                continue
+            ch = int(q.get("chapter", 0) or 0)
+            if ch:
+                counts[ch] = counts.get(ch, 0) + 1
+        chapters = sorted(counts)
+        vars_ = {c: tk.BooleanVar(value=True) for c in chapters}
+        btnrow = tk.Frame(top, bg="#ECF3FC"); btnrow.pack(fill="x", padx=18, pady=(4, 2))
+        def set_all(val):
+            for v in vars_.values(): v.set(val)
+        tk.Button(btnrow, text="全选", command=lambda: set_all(True), font=self._f(9)).pack(side="left")
+        tk.Button(btnrow, text="清空", command=lambda: set_all(False), font=self._f(9)).pack(side="left", padx=6)
+        tk.Label(btnrow, text=f"共 {len(chapters)} 章，可用题 {sum(counts.values())} 道", font=self._f(9), bg="#ECF3FC", fg="#64748B").pack(side="right")
+        wrap = tk.Frame(top, bg="#FFFFFF", highlightthickness=1, highlightbackground="#CBD5E1")
+        wrap.pack(fill="both", expand=True, padx=18, pady=(6, 8))
+        cv = tk.Canvas(wrap, bg="#FFFFFF", highlightthickness=0)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y"); cv.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(cv, bg="#FFFFFF")
+        cv.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        for i, c in enumerate(chapters):
+            tk.Checkbutton(inner, text=f"第 {c} 章（{counts[c]} 题）", variable=vars_[c], bg="#FFFFFF", anchor="w", font=self._f(10)).grid(row=i // 2, column=i % 2, sticky="w", padx=10, pady=2)
+        def start():
+            sel = [c for c in chapters if vars_[c].get()]
+            if not sel:
+                messagebox.showwarning("综合出题", "请至少选择一个章节。", parent=top); return
+            n = int(cnt_var.get())
+            qs, total = self.sample_custom(sel, n)
+            if qs is None:
+                messagebox.showwarning("综合出题", f"所选章节共有 {total} 道可用题，不足 {n} 道。请增加章节或改选 20 题。", parent=top); return
+            top.destroy()
+            self.mode = "custom"; self._refresh_stat()
+            self.start_session(qs, f"综合出题（{len(sel)} 章 · {n} 题）", tag="custom")
+        bar = tk.Frame(top, bg="#ECF3FC"); bar.pack(fill="x", padx=18, pady=(0, 12))
+        RoundButton(bar, text="开始出题", command=start, font=self._f(10.5, True), bg="#BE185D", fg="#FFFFFF", padx=16, pady=6).pack(side="right")
+        RoundButton(bar, text="取消", command=top.destroy, font=self._f(9.5), padx=12, pady=6).pack(side="right", padx=(0, 8))
 
     def _simple_home(self, title, desc, mk1, mk2):
         tk.Label(self.inner, text=title, font=self._f(15, True), bg="#FFFFFF", fg="#1E293B").pack(anchor="w", padx=18, pady=(14, 2))
@@ -500,7 +565,7 @@ class PracticeWindow:
             RoundButton(bar, text="下一题 →", command=lambda: self._review_goto(self.idx + 1), font=self._f(9.5), bg="#2563EB", fg="#FFFFFF", padx=10, pady=4).pack(side="left", padx=(0, 6))
         RoundButton(bar, text="重做本题", command=lambda: self.start_session([q], f"重做 {q['id']}", tag="redo"), font=self._f(9.5, True), bg="#D97706", fg="#FFFFFF", padx=10, pady=4).pack(side="left", padx=(0, 6))
         RoundButton(bar, text=f"重做全部（{len(self.session)} 题）", command=self._redo_all_today, font=self._f(9.5, True), bg="#DC2626", fg="#FFFFFF", padx=10, pady=4).pack(side="left", padx=(0, 6))
-        RoundButton(bar, text="返回今日题目", command=self.show_home, font=self._f(9.5), padx=10, pady=4).pack(side="left")
+        RoundButton(bar, text="返回列表", command=self.show_home, font=self._f(9.5), padx=10, pady=4).pack(side="left")
         ai = self._img_label(q.get("a_img"))
         if ai:
             tk.Label(self.inner, text="答案与解析（原书页）：", font=self._f(9.5, True), bg="#FFFFFF").pack(anchor="w", padx=18, pady=(8, 2))
@@ -508,12 +573,11 @@ class PracticeWindow:
         self.canvas.yview_moveto(0)
 
     def _redo_all_today(self):
-        self.mode = "daily"; self._refresh_stat()
-        qs = self._daily_questions()
+        qs = list(self.session)
         if not qs:
-            messagebox.showinfo("今日题目", "今天没有每日题目。")
+            messagebox.showinfo("重做", "当前没有可重做的题目。")
             return
-        self.start_session(qs, f"重做今日全部（{len(qs)} 题）", tag="redo_all")
+        self.start_session(qs, f"重做全部（{len(qs)} 题）", tag="redo_all")
 
     def _review_goto(self, idx):
         self.idx = idx

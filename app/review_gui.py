@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """复盘板块：读取今日打卡、错题与学习画像，调用内嵌 AI 复盘并更新画像。"""
-import os, json, time, queue, threading, subprocess, datetime, traceback
+import os, re, json, time, queue, threading, subprocess, datetime, traceback
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
@@ -13,6 +13,24 @@ from memory_store import MemoryStore
 from settings_gui import open_settings
 
 APP_DIR = Path(__file__).resolve().parent
+
+QID_RE = re.compile(r"(?<![A-Za-z0-9])Q\d{2,}(?![A-Za-z0-9])")
+
+
+def strip_qids(text):
+    """面向学生的复盘正文/回答禁止出现 Q 编号/题号；题号只留给画像与记忆。"""
+    if not text:
+        return text
+    t = str(text)
+    t = re.sub(r"[（(\[【]\s*(?:Q\d{2,}\s*[、,，;；/和及与]?\s*)+[）)\]】]", "", t)
+    t = re.sub(r"(?m)^\s*Q\d{2,}\s*[：:、,，\-—–]?\s*", "", t)
+    t = re.sub(r"第\s*\d+\s*题\s*[：:、,，]?\s*", "", t)
+    t = re.sub(r"(?<![A-Za-z0-9])Q\d{2,}(?![A-Za-z0-9])\s*[、,，;；:：]?", "", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r"\(\s*\)|（\s*）|\[\s*\]|【\s*】", "", t)
+    t = re.sub(r"[ \t]+([，。；：])", r"\1", t)
+    return t
+
 FONT = "Noto Sans CJK SC"
 
 
@@ -120,7 +138,8 @@ class ReviewWindow:
         st = PS.stats(self.data_dir, "daily")
         acc = f"{st['accuracy']*100:.0f}%" if st["accuracy"] is not None else "—"
         n, c = PS.attempts_on(self.data_dir, "daily", self.date_str)
-        lines = [f"每日任务题库：已练 {st['seen']} 题（每日任务不统计正确率），累计错题本 {st['wrong']} 题；今日答题 {n} 题。错题本一旦进入不移除。"]
+        lines = ["（内部溯源用 qid：仅用于画像/记忆，禁止把 Q 编号或题号写进面向学生的正文）",
+                 f"每日任务题库：已练 {st['seen']} 题（每日任务不统计正确率），累计错题本 {st['wrong']} 题；今日答题 {n} 题。错题本一旦进入不移除。"]
         tod = PS.wrong_details(self.data_dir, "daily", date=self.date_str)
         if tod:
             lines.append("今日错题：")
@@ -221,15 +240,16 @@ class ReviewWindow:
         return base + """
 【输出要求】只输出一个合法 JSON 对象：
 {
- "report_md": "复盘报告 Markdown（六段：今日概览 / 错题暴露的知识漏洞 / 知识点精讲（重点，逐点讲透） / 错因归类 / 明日三步 / 一段提醒；1200–1800字）",
- "profile_update": "本次复盘要追加到学习画像的 1–6 行要点（带 qid/章节依据；没有则空）",
+ "report_md": "面向学生的复盘报告 Markdown（禁止出现 Q 编号/题号；六段：今日概览 / 最需要补的知识点（按主题归纳、说人话、逐点讲透） / 易混概念对比或知识框架 / 错因归类 / 明日三步 / 一段提醒；1200–1800字）",
+ "profile_update": "内部画像用：本次复盘要追加的 1–6 行要点（可带 qid/章节依据；不写进 report_md；没有则空）",
  "summary": "≤30字摘要"
 }
 要求：
-1. 从今日错题找出 2–4 个最需要补的知识点（标 qid/章节/页码），区分错因（概念混淆/未读先做/审题/记忆/计算）。
-2. “知识点精讲”是重点：每个知识点写 3–6 句，讲清定义/判定标准、与相邻概念的边界、题眼怎么识别、为什么错、一个通俗例子或记忆口诀；禁止只写“看第几页/重做某题”的指针，必须把知识点说明白。
-3. 结合学习画像判断是否重复；给出明天可执行的 3 步。
-4. 禁止推算或写出“每日任务正确率/首答正确率”（如 12/20=60%），只用“已练 X 题、错题 Y 题”描述。"""
+1. report_md 是给学生看的正文：**禁止出现任何 Q 编号或题号（如 Q0603、第 3 题）**；不要以题号做标题或索引。profile_update 是内部记忆，可保留 qid/章节/页码供溯源。
+2. 先按知识点主题归纳 2–4 个最需要补的内容，用直白通俗的人话讲清楚：一句话结论 → 专业术语用大白话解释 → 与相邻概念的边界 → 这类题怎么识别（题眼） → 为什么会错 → 小例子或记忆口诀。保留必要专业术语，但语言要像老师当面讲，不要堆术语、不要只给“看第几页/重做某题”的指针。
+3. 六段：今日概览 / 最需要补的知识点（按主题归纳，逐点讲透） / 易混概念对比或知识框架 / 错因归类（概念混淆/未读先做/审题/记忆/计算） / 明日三步 / 一段提醒；1200–1800 字。
+4. 结合学习画像判断是否重复；给出明天可执行的 3 步。
+5. 禁止推算或写出“每日任务正确率/首答正确率”（如 12/20=60%），只用“已练 X 题、错题 Y 题”描述。"""
 
     def _build_follow_messages(self, q):
         prof = ""
@@ -238,7 +258,7 @@ class ReviewWindow:
         except Exception:
             pass
         system = ("你是软考高项复盘教练，正在同一场复盘中回答学生的追问。"
-                  "结合今日错题与学习画像回答，先结论再解释，带页码依据；只输出 JSON："
+                  "用直白通俗的人话回答，先结论再解释，讲清知识点而不是指题号；回答正文禁止 Q 编号/题号（profile_update 可留内部溯源）；只输出 JSON："
                   "{\"answer\":\"回答正文\",\"profile_update\":\"如需追加到画像的≤3行要点，否则空\",\"tags\":[\"关键词\"]}。")
         user = f"""【今日复盘背景】
 {self._wrong_block()}
@@ -265,7 +285,7 @@ class ReviewWindow:
                 msgs = [{"role": "system", "content": "你是一位严谨的软考高项复盘教练，只输出合法 JSON。"},
                         {"role": "user", "content": self._build_main_user(payload)}]
                 j = LC.chat_json(msgs, data_dir=self.data_dir, max_tokens=7000, temperature=0.3)
-                ans = str(j.get("report_md") or "").strip()
+                ans = strip_qids(str(j.get("report_md") or "")).strip()
                 if not ans:
                     raise LC.LLMError("模型没有返回 report_md")
                 ap = self.data_dir / "analysis"; ap.mkdir(parents=True, exist_ok=True)
@@ -284,7 +304,7 @@ class ReviewWindow:
             else:
                 msgs = self._build_follow_messages(payload)
                 j = LC.chat_json(msgs, data_dir=self.data_dir, max_tokens=5000, temperature=0.35)
-                ans = str(j.get("answer") or "").strip()
+                ans = strip_qids(str(j.get("answer") or "")).strip()
                 if not ans:
                     raise LC.LLMError("模型没有返回 answer")
                 if j.get("profile_update"):

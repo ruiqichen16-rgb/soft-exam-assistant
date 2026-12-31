@@ -2,7 +2,7 @@
 """问答窗口：每次点击“问答”新建独立 AI 会话；读取 data/tutor 学情记忆；
 回答后由内嵌 AI 追加更新 learning_profile.md / style_guide.md / knowledge_notes.md。
 """
-import os, re, json, time, queue, threading, subprocess, datetime, traceback, hashlib, shutil
+import os, re, json, time, queue, threading, subprocess, datetime, traceback, hashlib, shutil, io, base64
 from pathlib import Path
 import tkinter as tk
 from ui_kit import RoundButton
@@ -11,8 +11,8 @@ import practice_store as PS
 import llm_client as LC
 from memory_store import MemoryStore
 from settings_gui import open_settings
-from tkinter import messagebox, ttk
-from PIL import Image, ImageTk
+from tkinter import messagebox, ttk, filedialog
+from PIL import Image, ImageGrab, ImageTk
 
 APP_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("PLAN_APP_DATA", str(APP_DIR / "data")))
@@ -21,6 +21,7 @@ INBOX = TUTOR_DIR / "inbox"
 OUTBOX = TUTOR_DIR / "outbox"
 QA_LOG = TUTOR_DIR / "qalog.jsonl"
 LOG_DIR = DATA_DIR / "logs"
+QA_IMG_DIR = DATA_DIR / "qa_images"
 FONT = "Noto Sans CJK SC"
 
 
@@ -34,6 +35,8 @@ class QAWindow:
         self.busy = False
         self.session = ""
         self.turn = 0
+        self.pending_images = []
+        QA_IMG_DIR.mkdir(parents=True, exist_ok=True)
         TUTOR_DIR.mkdir(parents=True, exist_ok=True)
         INBOX.mkdir(parents=True, exist_ok=True)
         OUTBOX.mkdir(parents=True, exist_ok=True)
@@ -49,6 +52,7 @@ class QAWindow:
         self.win.configure(bg="#ECF3FC")
         self.win.protocol("WM_DELETE_WINDOW", self._close)
         self._build_ui()
+        self._refresh_attach()
         self.new_conversation()
 
     def _f(self, size=10, bold=False):
@@ -67,6 +71,8 @@ class QAWindow:
         RoundButton(top, text="返回任务", command=self._close, font=self._f(9.5), relief="groove", padx=10).pack(side="right")
         RoundButton(top, text="打开记忆文件夹", command=self._open_memory, font=self._f(9.5), relief="groove", padx=10).pack(side="right", padx=6)
         RoundButton(top, text="新对话", command=self.new_conversation, font=self._f(9.5, True), bg="#233B5D", fg="#FFFFFF", relief="flat", padx=12).pack(side="right", padx=6)
+        RoundButton(top, text="粘贴图片", command=self.paste_image, font=self._f(9.5), relief="groove", padx=10).pack(side="right", padx=4)
+        RoundButton(top, text="选图", command=self.choose_image, font=self._f(9.5), relief="groove", padx=10).pack(side="right", padx=4)
 
         self.lbl_sess = tk.Label(self.win, text="", font=self._f(9), bg="#ECF3FC", fg="#666666", anchor="w")
         self.lbl_sess.pack(fill="x", padx=18)
@@ -83,10 +89,18 @@ class QAWindow:
         self.chat.tag_configure("tutor", foreground="#111111", font=self._f(10.5), spacing1=4, spacing3=8)
         self.chat.tag_configure("sys", foreground="#777777", font=self._f(9), spacing1=2, spacing3=4)
 
+        self.attach_frame = tk.Frame(self.win, bg="#ECF3FC")
+        self.attach_frame.pack(fill="x", padx=16, pady=(0, 2))
+        self.attach_label = tk.Label(self.attach_frame, text="", font=self._f(9), bg="#ECF3FC", fg="#475569", anchor="w")
+        self.attach_label.pack(side="left")
+        RoundButton(self.attach_frame, text="清空图片", command=self.clear_images, font=self._f(8.5), padx=8, pady=2).pack(side="right")
         inp = tk.Frame(self.win, bg="#ECF3FC")
         inp.pack(fill="x", padx=16, pady=(0, 12))
         self.txt = tk.Text(inp, height=4, font=self._f(10.5), wrap="word", bg="#FFFFFF", fg="#111111", relief="solid", bd=1)
         self.txt.pack(side="left", fill="x", expand=True)
+        self.txt.bind("<Control-v>", self._on_paste_event)
+        self.txt.bind("<Control-V>", self._on_paste_event)
+        self.txt.bind("<Command-v>", self._on_paste_event)
         self.txt.bind("<Control-Return>", lambda e: (self._send(), "break")[1])
         right = tk.Frame(inp, bg="#ECF3FC")
         right.pack(side="left", fill="y", padx=(8, 0))
@@ -96,6 +110,83 @@ class QAWindow:
         self.btn_send.pack(fill="x")
         self.lbl_status = tk.Label(right, text="就绪", font=self._f(8.5), bg="#ECF3FC", fg="#666666")
         self.lbl_status.pack(pady=(4, 0))
+
+    def _refresh_attach(self):
+        try:
+            n = len(self.pending_images)
+            if n:
+                names = "、".join(Path(x["path"]).name for x in self.pending_images)
+                self.attach_label.configure(text=f"已附加图片 {n} 张：{names}（发送时一起提交）")
+            else:
+                self.attach_label.configure(text="支持在输入框 Ctrl+V 粘贴图片；也可点顶部“粘贴图片/选图”。")
+        except Exception:
+            pass
+
+    def clear_images(self):
+        self.pending_images = []
+        self._refresh_attach()
+
+    def _add_image(self, im):
+        try:
+            QA_IMG_DIR.mkdir(parents=True, exist_ok=True)
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+            path = QA_IMG_DIR / f"qa_{stamp}.png"
+            im.save(path, "PNG")
+            self.pending_images.append({"path": str(path)})
+            if len(self.pending_images) > 4:
+                self.pending_images = self.pending_images[-4:]
+            self._refresh_attach()
+            self.lbl_status.configure(text=f"已添加图片（{len(self.pending_images)} 张）")
+            return True
+        except Exception as e:
+            messagebox.showwarning("图片附加失败", str(e), parent=self.win)
+            return False
+
+    def _grab_clipboard(self):
+        try:
+            g = ImageGrab.grabclipboard()
+            if isinstance(g, Image.Image):
+                return g
+            if isinstance(g, list):
+                for f in g:
+                    fp = str(f)
+                    if os.path.isfile(fp) and fp.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".webp")):
+                        return Image.open(fp)
+        except Exception:
+            pass
+        try:
+            r = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True, timeout=2)
+            if r.returncode == 0 and r.stdout:
+                return Image.open(io.BytesIO(r.stdout))
+        except Exception:
+            pass
+        return None
+
+    def paste_image(self):
+        im = self._grab_clipboard()
+        if im is None:
+            messagebox.showinfo("粘贴图片", "剪贴板里没有图片。请先截图或复制图片后重试；Docker 版也可把图片放进共享文件夹再用“选图”。", parent=self.win)
+            return False
+        return self._add_image(im)
+
+    def _on_paste_event(self, event=None):
+        if self.paste_image():
+            return "break"
+        return None
+
+    def choose_image(self):
+        try:
+            QA_IMG_DIR.mkdir(parents=True, exist_ok=True)
+            p = filedialog.askopenfilename(parent=self.win, initialdir=str(QA_IMG_DIR),
+                                           title="选择图片",
+                                           filetypes=[("图片", "*.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("所有文件", "*.*")])
+            if not p:
+                return
+            return self._add_image(Image.open(p))
+        except Exception as e:
+            messagebox.showwarning("选图失败", str(e), parent=self.win)
 
     def _append(self, who, text):
         self.chat.configure(state="normal")
@@ -204,7 +295,7 @@ class QAWindow:
             top = sorted(chs.items(), key=lambda x: -x[1])[:4]
             lines.append(f"【每日任务题库】已练 {st['seen']} 题，累计错题本 {st['wrong']} 题；今日答题 {n_today} 题（每日任务不统计正确率）" +
                          (f"；错题最多章节：{top}" if top else ""))
-            for m in ("random", "chapter", "recent"):
+            for m in ("random", "chapter", "recent", "custom"):
                 sm = PS.stats(DATA_DIR, m)
                 lines.append(f"【{m} 板块】已练 {sm['seen']}，错题本 {sm['wrong']}")
             try:
@@ -230,19 +321,24 @@ class QAWindow:
                 open_settings(self.win, DATA_DIR)
             return
         qtext = self.txt.get("1.0", "end").strip()
-        if not qtext:
+        images = [x["path"] for x in self.pending_images]
+        if not qtext and not images:
             return
+        if not qtext:
+            qtext = "请解释图片中的题目。"
         self.txt.delete("1.0", "end")
-        self._append("user", qtext)
+        self._append("user", qtext + (f"（附图 {len(images)} 张）" if images else ""))
+        self.pending_images = []
+        self._refresh_attach()
         self.busy = True
         self.turn += 1
         self.btn_send.configure(state="disabled", text="思考中…")
-        self.lbl_status.configure(text="AI 思考中（约 10–40 秒）…")
+        self.lbl_status.configure(text="AI 思考中（约 10–40 秒）…" if True else "老师思考中（约 3–7 分钟）…")
         turn_id = f"{self.session}_t{self.turn:02d}"
-        threading.Thread(target=self._ask_worker, args=(qtext, turn_id), daemon=True).start()
+        threading.Thread(target=self._ask_worker, args=(qtext, turn_id, images), daemon=True).start()
         self.win.after(500, self._poll)
 
-    def _build_messages(self, question, mem):
+    def _build_messages(self, question, mem, images=None):
         prof_t = ""
         prof_m = ""
         style = ""
@@ -286,15 +382,30 @@ class QAWindow:
 {notes or '（暂无）'}
 【学生本次提问】
 {question}
-"""
+""" + (f"\n【学生附图】共 {len(images)} 张，已随本条消息附上；请先读清图片里的题干/选项/图表，再回答。\n" if images else "")
         msgs = [{"role": "system", "content": system}]
         for role, content, ts in mem.recent_messages(self.session, 6):
             if role in ("user", "assistant"):
                 msgs.append({"role": role, "content": str(content)[:1200]})
-        msgs.append({"role": "user", "content": user})
+        if images:
+            parts = [{"type": "text", "text": user}]
+            for ip in images:
+                try:
+                    b = Path(ip).read_bytes()
+                    ext = Path(ip).suffix.lower()
+                    mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", ".jpg": "image/jpeg"}.get(ext, "image/png")
+                    if ext in (".jpg", ".jpeg"): mime = "image/jpeg"
+                    elif ext == ".webp": mime = "image/webp"
+                    else: mime = "image/png"
+                    parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(b).decode()}"}})
+                except Exception:
+                    pass
+            msgs.append({"role": "user", "content": parts})
+        else:
+            msgs.append({"role": "user", "content": user})
         return msgs
 
-    def _ask_worker(self, question, turn_id):
+    def _ask_worker(self, question, turn_id, images=None):
         ok, ans = False, ""
         changed = {}
         mem_files = ["knowledge_notes.md", "learning_profile.md", "style_guide.md"]
@@ -308,7 +419,7 @@ class QAWindow:
             if not LC.is_configured(data_dir=DATA_DIR):
                 raise LC.LLMError("尚未配置 API Key，请先点右上角“API 设置”填写。")
             mem = MemoryStore(DATA_DIR)
-            msgs = self._build_messages(question, mem)
+            msgs = self._build_messages(question, mem, images)
             j = LC.chat_json(msgs, data_dir=DATA_DIR, max_tokens=7000, temperature=0.35)
             ans = str(j.get("answer") or "").strip()
             if not ans:
@@ -336,8 +447,8 @@ class QAWindow:
             tags = j.get("tags") or []
             if isinstance(tags, list):
                 tags = ",".join(str(x) for x in tags[:6])
-            mem.add("qa", f"{nowd} 问：{question[:160]}\n答：{ans[:360]}", str(tags), "qa")
-            mem.add_message(self.session, "user", question)
+            mem.add("qa", f"{nowd} 问：{question[:160]}{' [附图' + str(len(images)) + '张]' if images else ''}\n答：{ans[:360]}", str(tags), "qa")
+            mem.add_message(self.session, "user", question + (f" [附图{len(images)}张]" if images else ""))
             mem.add_message(self.session, "assistant", ans)
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             (LOG_DIR / f"{turn_id}.json").write_text(json.dumps(j, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -381,7 +492,7 @@ class QAWindow:
             try:
                 with open(QA_LOG, "a", encoding="utf-8") as f:
                     f.write(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-                                        "session": self.session, "turn": turn_id, "question": question,
+                                        "session": self.session, "turn": turn_id, "question": question, "images": images or [],
                                         "answer": ans}, ensure_ascii=False) + "\n")
             except Exception:
                 pass

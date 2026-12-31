@@ -76,6 +76,17 @@ def main():
         return 1
     log(f"remote main updated to {head[:7]}")
     tok = token()
+    # 先等 GitHub Actions 正常发版；若它已创建对应提交的 Release，本地兜底跳过
+    for _ in range(30):
+        try:
+            rels = api("GET", f"https://api.github.com/repos/{REPO}/releases?per_page=10", tok)
+            if any(str(r.get("target_commitish") or "").startswith(head[:12]) for r in rels):
+                log("CI release already created for this commit; skip local fallback")
+                return 0
+        except Exception:
+            pass
+        time.sleep(4)
+    log("no CI release after wait; running local fallback")
     base_ver = (BASE / "app" / "VERSION").read_text(encoding="utf-8").strip()
     ver = subprocess.run([sys.executable, str(BASE / "tools" / "resolve_version.py"), base_ver],
                          cwd=str(BASE), capture_output=True, text=True).stdout.strip() or base_ver

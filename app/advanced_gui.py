@@ -14,7 +14,7 @@ from PIL import Image, ImageTk
 
 APP_DIR = Path(__file__).resolve().parent
 FONT = "Noto Sans CJK SC"
-MODE_CN = {"daily": "每日任务", "random": "随机题库", "chapter": "按章练习", "recent": "近三年真题"}
+MODE_CN = {"daily": "每日任务", "random": "随机题库", "chapter": "按章练习", "recent": "近三年真题", "custom": "综合出题"}
 
 
 class AdvancedModule:
@@ -60,7 +60,7 @@ class AdvancedModule:
         # quick actions
         qa = tk.Frame(self.parent, bg="#ECF3FC"); qa.pack(fill="x", padx=18, pady=(4, 2))
         tk.Label(qa, text="刷题入口：", font=self._f(9.5, True), bg="#ECF3FC", fg="#334155").pack(side="left")
-        for m, t in [("daily", "每日任务题库"), ("random", "随机题库"), ("chapter", "按章练习"), ("recent", "近三年真题")]:
+        for m, t in [("daily", "每日任务题库"), ("random", "随机题库"), ("chapter", "按章练习"), ("recent", "近三年真题"), ("custom", "综合出题")]:
             RoundButton(qa, text=t, command=lambda mm=m: self.quick_practice(mm), font=self._f(9.5), bg="#FFFFFF", padx=10, pady=4).pack(side="left", padx=3)
         RoundButton(qa, text="累计错题本", command=self.open_daily_wrongs, font=self._f(9.5), bg="#DC2626", fg="#FFFFFF", padx=10, pady=4).pack(side="left", padx=3)
         RoundButton(qa, text="刷新", command=self.refresh, font=self._f(9.5), padx=10, pady=4).pack(side="right")
