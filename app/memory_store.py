@@ -36,6 +36,7 @@ class MemoryStore:
                     pass
         try:
             con.execute("UPDATE memories SET status='active' WHERE status IS NULL OR status=''")
+            con.execute("UPDATE memories SET date_key=substr(created_at,1,10) WHERE (date_key IS NULL OR date_key='') AND created_at LIKE '20__-__-__%'")
         except Exception:
             pass
         con.execute("""CREATE TABLE IF NOT EXISTS messages(

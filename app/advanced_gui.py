@@ -264,12 +264,19 @@ class AdvancedModule:
             ds = datetime.date.today().isoformat()
             mem = MemoryStore(self.data_dir)
             ctx = build_learning_context(mem, pp, ds, since_days=14, limit=8)
+            old_full = ""
+            try:
+                old_full = pp.read_text(encoding="utf-8")[:4000]
+            except Exception:
+                pass
             prompt = f"""请根据下面的实时做题统计与错题明细，生成/更新一份详细的软考高项学生“学习画像”。
 【实时统计与错题（事实源）】
 {self._stats_text()}
 {ctx}
+【旧画像长期内容（完整保留其中仍有效的长期结论、薄弱知识点与教学约定；若与实时统计/近期状态冲突，按实时事实纠正，不要整份丢弃长期有效信息）】
+{old_full or '（无）'}
 {chr(10).join(ANTI_HALLUCINATION_RULES)}
-【输出 JSON】{{"profile_md":"完整 Markdown 学习画像：总体水平 / 各板块已练与错题 / 薄弱章节与知识点（带 qid/章节）/ 错因倾向 / 教学与复习建议；≤1100字，保留旧画像中的有效记录","summary":"≤40字摘要"}}"""
+【输出 JSON】{{"profile_md":"完整 Markdown 学习画像：总体水平 / 各板块已练与错题 / 薄弱章节与知识点（带 qid/章节）/ 错因倾向 / 教学与复习建议；≤1600字；必须保留旧画像长期有效记录并纳入近期状态，仅纠正过时冲突","summary":"≤40字摘要"}}"""
             j = LC.chat_json([{"role": "system", "content": "你是一位严谨的软考高项学习分析老师，只输出合法 JSON。"},
                               {"role": "user", "content": prompt}], data_dir=self.data_dir, max_tokens=7000, temperature=0.3)
             md = str(j.get("profile_md") or "").strip()
@@ -278,7 +285,13 @@ class AdvancedModule:
             pp.parent.mkdir(parents=True, exist_ok=True)
             try:
                 if pp.exists():
-                    (pp.parent / "learning_profile.last.md").write_text(pp.read_text(encoding="utf-8"), encoding="utf-8")
+                    oldb = pp.read_text(encoding="utf-8")
+                    (pp.parent / "learning_profile.last.md").write_text(oldb, encoding="utf-8")
+                    bdir = pp.parent / "backups"; bdir.mkdir(parents=True, exist_ok=True)
+                    (bdir / f"learning_profile_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.md").write_text(oldb, encoding="utf-8")
+                    bs = sorted(bdir.glob("learning_profile_*.md"))
+                    for oldf in bs[:-10]:
+                        oldf.unlink(missing_ok=True)
             except Exception:
                 pass
             pp.write_text(md, encoding="utf-8")
