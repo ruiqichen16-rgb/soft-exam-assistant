@@ -9,7 +9,7 @@ from ui_kit import RoundButton
 from platform_utils import open_external
 import practice_store as PS
 import llm_client as LC
-from memory_store import MemoryStore
+from memory_store import MemoryStore, build_learning_context, ANTI_HALLUCINATION_RULES
 from settings_gui import open_settings
 from tkinter import messagebox, ttk, filedialog
 from PIL import Image, ImageGrab, ImageTk
@@ -308,6 +308,7 @@ class QAWindow:
             if mds:
                 txt = mds[-1].read_text(encoding="utf-8")
                 lines.append(f"【最近分析 {mds[-1].name} 摘录】\n{txt[:500]}")
+            lines.append(build_learning_context(MemoryStore(DATA_DIR), DATA_DIR / "profile" / "learning_profile.md", self.date_str, since_days=14, limit=8))
         except Exception:
             pass
         return "\n".join(lines) if lines else "（暂无学习过程数据）"
@@ -333,7 +334,7 @@ class QAWindow:
         self.busy = True
         self.turn += 1
         self.btn_send.configure(state="disabled", text="思考中…")
-        self.lbl_status.configure(text="AI 思考中（约 10–40 秒）…" if True else "老师思考中（约 3–7 分钟）…")
+        self.lbl_status.configure(text="AI 思考中（中速推理）…")
         turn_id = f"{self.session}_t{self.turn:02d}"
         threading.Thread(target=self._ask_worker, args=(qtext, turn_id, images), daemon=True).start()
         self.win.after(500, self._poll)
@@ -364,6 +365,7 @@ class QAWindow:
         system = ("你是一位严谨、会讲人话的软考高项辅导老师，正在给学生一对一答疑。"
                   "先给一句话结论，再用生活化比方/分步解释，最后给一个现在就能做的小动作；中文，少堆术语。"
                   "必须结合下面的学习画像、讲法规则和学生最近学情来调整讲法。"
+                  "事实以【学情快照】为准；学习记忆/画像是带日期的历史线索，可能过时，冲突时以学情快照为准，不得编造进度、分数、题号或日期；无法确认就说待确认。"
                   "只输出一个 JSON 对象，字段：answer（回答正文）、knowledge_note（1–3 行可复习要点，没有就空）、"
                   "profile_update（≤3 行本次暴露的薄弱点或教学调整，没有就空）、style_update（仅当学生明确表达讲法偏好时写 1 行，否则空）、"
                   "tags（2–5 个关键词数组）、summary（≤30 字）。不要 Markdown 代码块。")
@@ -382,6 +384,7 @@ class QAWindow:
 {notes or '（暂无）'}
 【学生本次提问】
 {question}
+{chr(10).join(ANTI_HALLUCINATION_RULES)}
 """ + (f"\n【学生附图】共 {len(images)} 张，已随本条消息附上；请先读清图片里的题干/选项/图表，再回答。\n" if images else "")
         msgs = [{"role": "system", "content": system}]
         for role, content, ts in mem.recent_messages(self.session, 6):
@@ -420,7 +423,7 @@ class QAWindow:
                 raise LC.LLMError("尚未配置 API Key，请先点右上角“API 设置”填写。")
             mem = MemoryStore(DATA_DIR)
             msgs = self._build_messages(question, mem, images)
-            j = LC.chat_json(msgs, data_dir=DATA_DIR, max_tokens=7000, temperature=0.35)
+            j = LC.chat_json(msgs, data_dir=DATA_DIR, max_tokens=7000, temperature=0.35, reasoning="medium")
             ans = str(j.get("answer") or "").strip()
             if not ans:
                 raise LC.LLMError("模型没有返回 answer")
@@ -447,7 +450,7 @@ class QAWindow:
             tags = j.get("tags") or []
             if isinstance(tags, list):
                 tags = ",".join(str(x) for x in tags[:6])
-            mem.add("qa", f"{nowd} 问：{question[:160]}{' [附图' + str(len(images)) + '张]' if images else ''}\n答：{ans[:360]}", str(tags), "qa")
+            mem.add("qa", f"{nowd} 问：{question[:160]}{' [附图' + str(len(images)) + '张]' if images else ''}\n答：{ans[:360]}", str(tags), "qa", date_key=nowd)
             mem.add_message(self.session, "user", question + (f" [附图{len(images)}张]" if images else ""))
             mem.add_message(self.session, "assistant", ans)
             LOG_DIR.mkdir(parents=True, exist_ok=True)

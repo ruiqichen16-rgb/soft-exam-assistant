@@ -55,7 +55,26 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
-# 5 manifest sanity from repo files
+# 5 memory freshness: state supersede + recent active + profile recent
+try:
+    from memory_store import MemoryStore, profile_recent, build_learning_context
+    mt = Path(tempfile.mkdtemp(prefix="ota_ci_mem_"))
+    ms = MemoryStore(mt)
+    ms.add("analysis", "old Q0603 weak", "x", "daily", date_key="2026-11-01")
+    ms.add_state("state-old", "2026-12-30", "daily")
+    ms.add_state("state-new", "2026-12-31", "daily")
+    ck("state supersede", ms.current_state() == "state-new", ms.current_state())
+    ck("old memory not active", all("old Q0603" not in str(r) for r in ms.recent_active(since_date="2026-12-17")))
+    prof = mt / "profile.md"; prof.write_text("# 学习画像\n- 2026-11-01（旧）：旧结论\n- 2026-12-30（新）：新结论\n", encoding="utf-8")
+    ptxt = profile_recent(prof, "2026-12-31", days=14)
+    ck("profile recent filter", "新结论" in ptxt and "旧结论" not in ptxt, ptxt.replace("\n", "|"))
+    ctx = build_learning_context(ms, prof, "2026-12-31")
+    ck("learning context state", "state-new" in ctx and "旧结论" not in ctx)
+finally:
+    try: shutil.rmtree(mt, ignore_errors=True)
+    except Exception: pass
+
+# 6 manifest sanity from repo files
 ver = (APP / "VERSION").read_text(encoding="utf-8").strip()
 cver = (BASE / "CONTENT_VERSION").read_text(encoding="utf-8").strip() if (BASE / "CONTENT_VERSION").exists() else ""
 ck("app/content versions", bool(ver) and bool(cver), f"app={ver} content={cver}")

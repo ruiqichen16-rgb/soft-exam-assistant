@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox
 from ui_kit import RoundButton
 import practice_store as PS
 import llm_client as LC
-from memory_store import MemoryStore
+from memory_store import MemoryStore, build_learning_context, profile_recent, ANTI_HALLUCINATION_RULES
 from settings_gui import open_settings
 from PIL import Image, ImageTk
 
@@ -260,21 +260,15 @@ class AdvancedModule:
 
     def _profile_worker(self):
         try:
-            old = ""
             pp = self.data_dir / "profile" / "learning_profile.md"
-            try:
-                old = pp.read_text(encoding="utf-8")[:1600]
-            except Exception:
-                pass
+            ds = datetime.date.today().isoformat()
             mem = MemoryStore(self.data_dir)
-            recall = mem.context("学习画像 错题 薄弱", limit=5)
-            prompt = f"""请根据下面的做题统计与错题明细，生成/更新一份详细的软考高项学生“学习画像”。
-【统计与错题】
+            ctx = build_learning_context(mem, pp, ds, since_days=14, limit=8)
+            prompt = f"""请根据下面的实时做题统计与错题明细，生成/更新一份详细的软考高项学生“学习画像”。
+【实时统计与错题（事实源）】
 {self._stats_text()}
-【旧画像（可保留合并）】
-{old or '（无）'}
-【长期记忆摘录】
-{recall or '（无）'}
+{ctx}
+{chr(10).join(ANTI_HALLUCINATION_RULES)}
 【输出 JSON】{{"profile_md":"完整 Markdown 学习画像：总体水平 / 各板块已练与错题 / 薄弱章节与知识点（带 qid/章节）/ 错因倾向 / 教学与复习建议；≤1100字，保留旧画像中的有效记录","summary":"≤40字摘要"}}"""
             j = LC.chat_json([{"role": "system", "content": "你是一位严谨的软考高项学习分析老师，只输出合法 JSON。"},
                               {"role": "user", "content": prompt}], data_dir=self.data_dir, max_tokens=7000, temperature=0.3)
@@ -288,16 +282,22 @@ class AdvancedModule:
             except Exception:
                 pass
             pp.write_text(md, encoding="utf-8")
-            mem.add("profile", str(j.get("summary") or md)[:400], "学习画像", "embedded-ai")
+            mem.add("profile", str(j.get("summary") or md)[:400], "学习画像", "embedded-ai", date_key=datetime.date.today().isoformat())
             self.q.put(("profile", True, "学习画像已更新"))
         except Exception as e:
             self.q.put(("profile", False, str(e)))
 
     def _graph_worker(self):
         try:
+            _m = MemoryStore(self.data_dir)
+            _pp = self.data_dir / "profile" / "learning_profile.md"
+            _ds = datetime.date.today().isoformat()
+            _ctx = build_learning_context(_m, _pp, _ds, since_days=14, limit=8)
             prompt = f"""请分析下面的错题图谱数据，找出最值得优先补的薄弱章节/知识点簇与复习路径。
-【错题图谱数据】
+【错题图谱数据（实时事实源）】
 {self._stats_text()}
+{_ctx}
+{chr(10).join(ANTI_HALLUCINATION_RULES)}
 【输出 JSON】{{"graph_md":"错题图谱分析（≤600字）：薄弱章节/知识点簇 / 错因链 / 复习优先级与可执行路径","focus_topics":["3–5 个知识点"],"profile_update":"追加到学习画像的≤4行要点"}}"""
             j = LC.chat_json([{"role": "system", "content": "你是一位严谨的软考高项学习分析老师，只输出合法 JSON。"},
                               {"role": "user", "content": prompt}], data_dir=self.data_dir, max_tokens=7000, temperature=0.3)
@@ -312,7 +312,7 @@ class AdvancedModule:
                 pp = self.data_dir / "profile" / "learning_profile.md"; pp.parent.mkdir(parents=True, exist_ok=True)
                 old = pp.read_text(encoding="utf-8") if pp.exists() else "# 学习画像\n"
                 pp.write_text(old.rstrip() + f"\n\n- {ds}（错题图谱）：{j.get('profile_update')}\n", encoding="utf-8")
-            MemoryStore(self.data_dir).add("analysis", f"{ds} 错题图谱：{md[:300]}", "错题图谱", "embedded-ai")
+            MemoryStore(self.data_dir).add("analysis", f"{ds} 错题图谱：{md[:300]}", "错题图谱", "embedded-ai", date_key=ds)
             self.q.put(("graph", True, md))
         except Exception as e:
             self.q.put(("graph", False, str(e)))

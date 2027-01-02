@@ -9,7 +9,7 @@ from platform_utils import open_external
 from PIL import Image, ImageTk
 import practice_store as PS
 import llm_client as LC
-from memory_store import MemoryStore
+from memory_store import MemoryStore, build_learning_context, profile_recent, ANTI_HALLUCINATION_RULES
 from settings_gui import open_settings
 
 APP_DIR = Path(__file__).resolve().parent
@@ -214,23 +214,17 @@ class ReviewWindow:
         pp.write_text(old.rstrip() + f"\n\n- {self.date_str}（{tag}）：{text}\n", encoding="utf-8")
 
     def _build_main_prompt(self, self_report):
-        prof = ""
-        try:
-            prof = (self.data_dir / "profile" / "learning_profile.md").read_text(encoding="utf-8")[:1800]
-        except Exception:
-            pass
+        prof = profile_recent(self.data_dir / "profile" / "learning_profile.md", self.date_str, days=14, max_chars=1400)
         mem = MemoryStore(self.data_dir)
-        recall = mem.search("今日错题 复盘 " + self_report[:80], limit=5)
-        recall_txt = "\n".join(f"- [{r[1]}] {str(r[2])[:200]}" for r in recall) or "（暂无）"
+        ctx = build_learning_context(mem, self.data_dir / "profile" / "learning_profile.md", self.date_str, since_days=14, limit=8)
         return f"""今日日期：{self.date_str}，内容单元：{self.unit_date}。
-【今日复盘数据（来自本程序题库数据库）】
+【今日复盘数据（来自本程序题库数据库，实时事实）】
 {self._wrong_block()}
 
-【学习画像当前内容】
-{prof or '（暂无）'}
+{ctx}
 
-【相关长期记忆】
-{recall_txt}
+【近期学习画像（仅近14天）】
+{prof or '（暂无）'}
 
 【学生复盘自述】
 {self_report or '（未填写）'}
@@ -249,21 +243,24 @@ class ReviewWindow:
 2. 先按知识点主题归纳 2–4 个最需要补的内容，用直白通俗的人话讲清楚：一句话结论 → 专业术语用大白话解释 → 与相邻概念的边界 → 这类题怎么识别（题眼） → 为什么会错 → 小例子或记忆口诀。保留必要专业术语，但语言要像老师当面讲，不要堆术语、不要只给“看第几页/重做某题”的指针。
 3. 六段：今日概览 / 最需要补的知识点（按主题归纳，逐点讲透） / 易混概念对比或知识框架 / 错因归类（概念混淆/未读先做/审题/记忆/计算） / 明日三步 / 一段提醒；1200–1800 字。
 4. 结合学习画像判断是否重复；给出明天可执行的 3 步。
-5. 禁止推算或写出“每日任务正确率/首答正确率”（如 12/20=60%），只用“已练 X 题、错题 Y 题”描述。"""
+5. 禁止推算或写出“每日任务正确率/首答正确率”（如 12/20=60%），只用“已练 X 题、错题 Y 题”描述。
+6. 事实只以今日实时复盘数据为准；学习记忆/画像只是带日期的历史线索，若与实时数据冲突以实时数据为准，并在 profile_update 中纠正旧认识；不得编造题目、分数、进度或日期。
+
+""" + "\n".join(ANTI_HALLUCINATION_RULES)
 
     def _build_follow_messages(self, q):
-        prof = ""
-        try:
-            prof = (self.data_dir / "profile" / "learning_profile.md").read_text(encoding="utf-8")[-1200:]
-        except Exception:
-            pass
+        prof = profile_recent(self.data_dir / "profile" / "learning_profile.md", self.date_str, days=14, max_chars=1200)
         system = ("你是软考高项复盘教练，正在同一场复盘中回答学生的追问。"
                   "用直白通俗的人话回答，先结论再解释，讲清知识点而不是指题号；回答正文禁止 Q 编号/题号（profile_update 可留内部溯源）；只输出 JSON："
                   "{\"answer\":\"回答正文\",\"profile_update\":\"如需追加到画像的≤3行要点，否则空\",\"tags\":[\"关键词\"]}。")
+        memctx = build_learning_context(MemoryStore(self.data_dir), self.data_dir / "profile" / "learning_profile.md", self.date_str, since_days=14, limit=8)
         user = f"""【今日复盘背景】
 {self._wrong_block()}
-【学习画像（末尾）】
+{memctx}
+【近期学习画像（仅近14天）】
 {prof or '（暂无）'}
+【防幻觉规则】
+{chr(10).join(ANTI_HALLUCINATION_RULES)}
 【学生追问】
 {q}
 """
@@ -291,7 +288,7 @@ class ReviewWindow:
                 ap = self.data_dir / "analysis"; ap.mkdir(parents=True, exist_ok=True)
                 (ap / f"review_{self.date_str}.md").write_text(ans, encoding="utf-8")
                 self._append_profile(j.get("profile_update"), "复盘")
-                mem.add("review", f"{self.date_str} 复盘：{str(j.get('profile_update') or ans)[:300]}", "复盘", "review")
+                mem.add("review", f"{self.date_str} 复盘：{str(j.get('profile_update') or ans)[:300]}", "复盘", "review", date_key=self.date_str)
                 mem.add_message(self.session, "user", payload or "（未填写复盘自述）")
                 mem.add_message(self.session, "assistant", ans)
                 try:
@@ -309,7 +306,7 @@ class ReviewWindow:
                     raise LC.LLMError("模型没有返回 answer")
                 if j.get("profile_update"):
                     self._append_profile(j.get("profile_update"), "复盘追问")
-                mem.add("qa", f"{self.date_str} 复盘追问：{payload[:100]}\n答：{ans[:300]}", "复盘", "review")
+                mem.add("qa", f"{self.date_str} 复盘追问：{payload[:100]}\n答：{ans[:300]}", "复盘", "review", date_key=self.date_str)
                 mem.add_message(self.session, "user", payload)
                 mem.add_message(self.session, "assistant", ans)
             ok = True

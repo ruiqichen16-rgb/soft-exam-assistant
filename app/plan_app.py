@@ -19,7 +19,7 @@ import schedule_engine
 from PIL import Image, ImageTk
 import practice_store as PS
 import llm_client as LC
-from memory_store import MemoryStore
+from memory_store import MemoryStore, build_learning_context, profile_recent, ANTI_HALLUCINATION_RULES
 from settings_gui import open_settings
 from ui_kit import RoundButton
 from platform_utils import open_external
@@ -1146,6 +1146,32 @@ class PlanApp:
         threading.Thread(target=self._cum_worker, args=(ds,), daemon=True).start()
         self.root.after(500, self._poll_cum)
 
+    def _learning_context_block(self, ds):
+        try:
+            return build_learning_context(self.mem, PROFILE_PATH, ds, since_days=14, limit=8)
+        except Exception:
+            return ""
+
+    def _refresh_study_state(self, ds, source="analysis", focus=""):
+        try:
+            st = PS.stats(DATA_DIR, "daily")
+            modes = "；".join(f"{m} 已练{PS.stats(DATA_DIR, m)['seen']}/错题{PS.stats(DATA_DIR, m)['wrong']}" for m in ("random", "chapter", "recent", "custom"))
+            wrongs = PS.wrong_details(DATA_DIR, "daily")
+            from collections import Counter
+            qm = self._qmeta()
+            cc = Counter(qm.get(x["qid"], {}).get("chapter", 0) for x in wrongs)
+            top = "；".join(f"第{c}章 {n}题" for c, n in sorted(cc.items(), key=lambda z: -z[1])[:4] if c) or "无"
+            prog = self.progress or {}
+            its = prog.get("items", [])
+            done = sum(1 for x in its if x.get("status") == "done")
+            text = f"截至 {ds}（{source}）：今日打卡 {done}/{len(its)}（内容 {prog.get('unit_date', getattr(self, 'cur_unit', ''))}）；每日题库已练{st['seen']}/错题{st['wrong']}；{modes}；每日错题最多章节：{top}。"
+            if focus:
+                text += " 最近结论：" + str(focus)[:220]
+            self.mem.add_state(text, date_key=ds, source=source)
+            return text
+        except Exception:
+            return ""
+
     def _append_profile_update(self, text, ds, tag="分析"):
         text = str(text or "").strip()
         if not text:
@@ -1153,7 +1179,9 @@ class PlanApp:
         try:
             PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
             old = PROFILE_PATH.read_text(encoding="utf-8") if PROFILE_PATH.exists() else "# 学习画像\n"
-            PROFILE_PATH.write_text(old.rstrip() + f"\n\n- {ds}（{tag}）：{text}\n", encoding="utf-8")
+            line = f"- {ds}（{tag}）：{text}"
+            if line not in old:
+                PROFILE_PATH.write_text(old.rstrip() + "\n\n" + line + "\n", encoding="utf-8")
         except Exception:
             pass
 
@@ -1187,6 +1215,8 @@ class PlanApp:
         lines.append("")
         lines.append(self._practice_wrong_block(ds, cumulative=True))
         lines.append("")
+        lines.append(self._learning_context_block(ds))
+        lines += [""] + ANTI_HALLUCINATION_RULES + [""]
         lines.append("【已有每日分析文件】")
         try:
             mds = sorted(ANALYSIS_DIR.glob("*.md"))
@@ -1198,7 +1228,8 @@ class PlanApp:
                   '"overall":"on_track|ahead|slightly_behind|behind",'
                   '"weak_sections":["第6章 项目管理概论：……"],'
                   '"advice":"给学生的总建议（≤120字）",'
-                  '"profile_update":"追加到学习画像的 1–6 行要点，标 qid/章节依据；不删旧内容"}\n不得推算或写出“每日任务正确率/首答正确率”，只用已练/错题描述。']
+                  '"profile_update":"追加到学习画像的 1–6 行要点，标 qid/章节依据；不删旧内容",'
+                  '"memory_update":"≤2行 新增/修正的长期学习记忆（带日期；没有则空，仅写有实时依据的结论）"}\n不得推算或写出“每日任务正确率/首答正确率”，只用已练/错题描述。']
         prompt = "\n".join(lines)
         (INBOX_DIR / f"cumulative_request_{ds}.md").write_text(prompt, encoding="utf-8")
         return prompt
@@ -1223,7 +1254,10 @@ class PlanApp:
             if j.get("profile_update"):
                 self._append_profile_update(j.get("profile_update"), ds, "累计分析")
             try:
-                self.mem.add("analysis", f"{ds} 累计分析：{str(j.get('advice') or md)[:300]}", "累计分析", "cumulative")
+                if j.get("memory_update"):
+                    self.mem.add("learning_note", f"{ds}：{str(j.get('memory_update'))[:300]}", "分析记忆", "cumulative", date_key=ds)
+                self.mem.add("analysis", f"{ds} 累计分析：{str(j.get('advice') or md)[:300]}", "累计分析", "cumulative", date_key=ds)
+                self._refresh_study_state(ds, "cumulative", focus=str(j.get("advice") or ""))
             except Exception:
                 pass
             ok = True
@@ -1285,7 +1319,10 @@ class PlanApp:
             if j.get("profile_update"):
                 self._append_profile_update(j.get("profile_update"), ds, "每日分析")
             try:
-                self.mem.add("analysis", f"{ds} 每日分析：{str(j.get('key_issue') or md)[:200]}｜下一步：{str(j.get('next_focus') or '')[:160]}", "每日分析", "daily")
+                if j.get("memory_update"):
+                    self.mem.add("learning_note", f"{ds}：{str(j.get('memory_update'))[:300]}", "分析记忆", "daily", date_key=ds)
+                self.mem.add("analysis", f"{ds} 每日分析：{str(j.get('key_issue') or md)[:200]}｜下一步：{str(j.get('next_focus') or '')[:160]}", "每日分析", "daily", date_key=ds)
+                self._refresh_study_state(ds, "daily", focus=f"{j.get('key_issue','')}；下一步：{j.get('next_focus','')}")
             except Exception:
                 pass
             ok = True
@@ -1432,6 +1469,10 @@ class PlanApp:
             "",
             self._practice_wrong_block(ds, cumulative=False),
             "",
+            self._learning_context_block(ds),
+            "",
+            *ANTI_HALLUCINATION_RULES,
+            "",
             "【本周计划】",
             f"{week.get('id','')} {week.get('start','')}→{week.get('end','')}：精读 {week.get('reading','')}；练习 {week.get('practice','')}；产出 {week.get('output','')}",
             "",
@@ -1447,7 +1488,8 @@ class PlanApp:
             ' "key_issue":"一句话主要问题", "wrong_topics":["错题暴露的知识点，3–6条"],',
             ' "changes_needed":false, "next_focus":"一句话下一步",',
             ' "week_notes":{}, "day_overrides":{},',
-            ' "profile_update":"追加到学习画像的≤4行要点（标 qid/章节依据；没有则空）"}\n不得推算或写出“每日任务正确率/首答正确率”（如 12/20=60%），只用已练/错题描述。',
+            ' "profile_update":"追加到学习画像的≤4行要点（标 qid/章节依据；没有则空）",'
+            ' "memory_update":"≤2行 新增/修正的长期学习记忆（带日期；没有则空，仅写有实时依据的结论）"}\n不得推算或写出“每日任务正确率/首答正确率”（如 12/20=60%），只用已练/错题描述。',
             "",
             "规则：错题本一旦进入不删除；每日任务不统计正确率（正确率只在随机题库/近三年真题按轮显示）；只有累计完成率<80%、同一主题连续2天未完成、里程碑前未达标或明显超前时才考虑调整后续计划，调整以周为粒度，不要逐条微调。",
         ]

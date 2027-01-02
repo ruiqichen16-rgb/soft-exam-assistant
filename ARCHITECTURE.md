@@ -59,8 +59,8 @@ macOS Docker Desktop
 | `app/annot_reading.py` | PyMuPDF 页面批注：黄色高亮 + 行尾 `Text` 便签（无 FreeText）；`reading_notes.json` 锚点在 OCR 行框中匹配；`add_point_note` 供计划模式精确批注。 |
 | `app/qa_gui.py` | 问答窗口 `QAWindow`：新建会话、读取计划/近7天打卡/做题统计/最近分析作为快照、写 `tutor/outbox`、追加学习画像/记忆。 |
 | `app/review_gui.py` | 复盘窗口 `ReviewWindow`：今日错题汇总（不写每日正确率）、调用 LLM 生成 6 段 1200–1800 字“知识点精讲”报告并追加画像；提示词禁止面向学生正文出现 Q 编号/题号（qid 仅内部画像溯源），`strip_qids()` 对生成报告/追问再做一次清理。 |
-| `app/llm_client.py` | 内嵌 OpenAI 兼容客户端（仅标准库 urllib）。配置 `data/llm_config.json`：`base_url` 默认 `https://opencode.ai/zen/go/v1`、`model` 默认 `deepseek-v4.1-flash`、`reasoning=high`、`api_key`、`timeout`、`session_id`；必需头 `x-opencode-session`；`chat/chat_json/test_connection`。 |
-| `app/memory_store.py` | `data/memory.db`：`memories(kind,content,tags,source,created_at)` 与 `messages(session,ts,role,content)`；中文二元组关键词检索。 |
+| `app/llm_client.py` | 内嵌 OpenAI 兼容客户端（仅标准库 urllib）。配置 `data/llm_config.json`：`base_url` 默认 `https://opencode.ai/zen/go/v1`、`model` 默认 `deepseek-v4.1-flash`、`reasoning=high`、`api_key`、`timeout`、`session_id`；必需头 `x-opencode-session`；`chat/chat_json/test_connection`。`chat/chat_json` 支持 `reasoning=` 单次覆盖：问答固定传 `medium`，其余模块用配置 `high`。04 QA 首轮用 Hermes `--reasoning medium --format stream-json` 新会话并解析 session_id，后续 `--resume`（中等推理策略随会话保留）。 |
+| `app/memory_store.py` | `data/memory.db`：`memories(id,kind,content,tags,source,created_at,updated_at,status,date_key)` 与 `messages(...)`；默认只检索 `status=active`，旧条目可置 `superseded`。`study_state` 单例当前学习状态由 `add_state` 覆盖旧状态；`recent_active(since_date)` 取近 14 天有效记忆；`profile_recent` 只取画像近 14 天带日期条目；`build_learning_context` 统一拼出分析/复盘用的学习记忆+画像上下文；`ANTI_HALLUCINATION_RULES` 统一防幻觉提示。04 也新增同文件。 |
 | `app/settings_gui.py` | API 设置弹窗：Key/URL/模型/推理（锁 high）/测试连接/保存。 |
 | `app/ota.py` | GitHub Releases 检查 + 下载校验 + Docker Hub 内容层拉取 + 原子替换 + `restart_app`（见 §4）。 |
 | `app/platform_utils.py` | Linux/macOS 外部打开（evince/mupdf/xdg-open/open）与 Windows startfile。 |
@@ -102,6 +102,7 @@ macOS Docker Desktop
   - asset `app-<version>.zip` 只含 `app/`（含 VERSION，不含 content/data）。GitHub 仓库仅存代码与小文件。
 - **Docker Hub 内容镜像**：`crqqq/soft-exam-assistant-content:content-<cver>`，由 `Dockerfile.content`（`FROM scratch; COPY content/ /content/`）构建；大文件走这里。
 - 版本：`app/VERSION` 基础版；`tools/resolve_version.py` 若 `v<base>` 已存在则取已有 `v<base>.<n>` 的最大 n+1（本地/Actions 统一）；`CONTENT_VERSION` 跟踪素材版本。
+- **直连最新版，不做版本链**：`check_for_update()` 只取 GitHub `releases/latest`，app zip 自包含；内容镜像按 `content_tag` 整版拉取（`prev_tag/base_dir` 只是跳过同 digest 层的优化，旧版找不到上一 tag 时自动下载全部层）。因此 1.0 用户可直接升到最新 1.2/1.x，不需先升 1.1；仅当未来大框架改动需桥接时，才在 manifest 中额外声明桥接要求（当前无此字段）。
 
 ### 客户端 `app/ota.py`
 - `check_for_update()`：GET GitHub latest release；解析 body manifest 与 assets；比较 `version_key`（按点分数字元组）判断代码/素材是否有更新。
@@ -177,6 +178,7 @@ tail -20 .git/local_deploy.log
 5. **改数据规则时守住不变量**：
    - 旧卷迁移幂等、`/app/data` 用户数据绝不被覆盖；
    - 每日任务不显示正确率；随机/近三年按轮且 `start_session` 清零；综合出题（custom）独立库、20/40 题、自选章节；错题本入口默认回顾、需主动点重做；
+  - 分析/复盘/画像提示词必须带「实时事实 + study_state + 近14天 active 记忆 + 近14天画像」并附 `ANTI_HALLUCINATION_RULES`；旧 study_state 自动 superseded；每日/累计分析后 `_refresh_study_state` 按 PS 真实统计重算状态；memory_update 写入 `learning_note`；
    - `redo=True` 不写 `ever_wrong`/今日错题/首答；
    - `plan_scope` 仅实质小节章节（无章首/附录）；`today_qids`/加题候选过滤 multi 与空答案；
    - 复盘/分析提示禁止每日正确率，复盘需含知识点精讲；面向学生复盘正文禁 Q 编号/题号（内部画像/记忆可留 qid），`strip_qids` 兜底。

@@ -66,7 +66,7 @@ def is_configured(cfg=None, data_dir=None):
     return bool(cfg and cfg.get("api_key"))
 
 
-def chat(messages, cfg=None, data_dir=None, max_tokens=4096, temperature=0.3, timeout=None):
+def chat(messages, cfg=None, data_dir=None, max_tokens=4096, temperature=0.3, timeout=None, reasoning=None):
     if cfg is None:
         cfg = load_config(data_dir)
     key = str(cfg.get("api_key") or "").strip()
@@ -79,7 +79,7 @@ def chat(messages, cfg=None, data_dir=None, max_tokens=4096, temperature=0.3, ti
         "max_tokens": int(max_tokens),
         "temperature": float(temperature),
         "stream": False,
-        "reasoning_effort": cfg.get("reasoning", "high") or "high",
+        "reasoning_effort": (reasoning or cfg.get("reasoning", "high") or "high"),
     }
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={
@@ -134,7 +134,7 @@ def extract_json(text):
     raise ValueError("no json")
 
 
-def chat_json(messages, cfg=None, data_dir=None, max_tokens=6000, temperature=0.2, retries=1, timeout=None):
+def chat_json(messages, cfg=None, data_dir=None, max_tokens=6000, temperature=0.2, retries=1, timeout=None, reasoning=None):
     msgs = list(messages)
     sys_hint = "只输出一个合法的 JSON 对象，不要 Markdown 代码块，不要额外解释。"
     if msgs and msgs[0].get("role") == "system":
@@ -143,7 +143,7 @@ def chat_json(messages, cfg=None, data_dir=None, max_tokens=6000, temperature=0.
         msgs.insert(0, {"role": "system", "content": sys_hint})
     last = None
     for attempt in range(retries + 1):
-        txt = chat(msgs, cfg=cfg, data_dir=data_dir, max_tokens=max_tokens, temperature=temperature, timeout=timeout)
+        txt = chat(msgs, cfg=cfg, data_dir=data_dir, max_tokens=max_tokens, temperature=temperature, timeout=timeout, reasoning=reasoning)
         try:
             return extract_json(txt)
         except Exception as e:
