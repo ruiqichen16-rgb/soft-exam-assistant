@@ -53,3 +53,9 @@ docker compose up --build -d
 - 仓库提供 `hooks/pre-push`：`git push` 时先同步跑 `tests/ci_test.py`（失败则阻止推送），通过后后台启动 `tools/local_deploy.py`，等待远端收到提交后自动构建 app zip + manifest 并创建 GitHub Release（素材仍走 Docker Hub manifest）。
 - 本机安装一次：`cp hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push`。
 - 这样即使 GitHub Actions 暂时排队，本地 `git push` 仍会自动完成验证与部署；Actions 恢复后由 `.github/workflows/ci-release.yml` 正常执行。
+
+## 更新日志（强制）
+- 每次更新（尤其改动 `app/**`）必须在仓库根目录 `CHANGELOG.md` 顶部新增条目（版本/日期 + 变更说明），与代码同一提交；版本写 `app/VERSION` 基础版，自动发布后缀可附注。
+- CI `verify` 运行 `tools/check_changelog.py`：`app/**` 改动但未更新 `CHANGELOG.md` 会阻止发布；`tests/ci_test.py` 也会检查 `CHANGELOG.md` 包含当前 `app/VERSION`。
+- 发布 Release 的 notes 应与 CHANGELOG 本次条目一致或为该条目的摘要。
+

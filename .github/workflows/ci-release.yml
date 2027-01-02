@@ -28,6 +28,11 @@ jobs:
           python-version: "3.12"
       - name: Core verification (compile + scope + redo + manifest)
         run: python tests/ci_test.py
+      - name: Changelog check (app changes must update CHANGELOG.md)
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python tools/check_changelog.py
 
   release:
     needs: verify

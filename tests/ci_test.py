@@ -78,4 +78,6 @@ finally:
 ver = (APP / "VERSION").read_text(encoding="utf-8").strip()
 cver = (BASE / "CONTENT_VERSION").read_text(encoding="utf-8").strip() if (BASE / "CONTENT_VERSION").exists() else ""
 ck("app/content versions", bool(ver) and bool(cver), f"app={ver} content={cver}")
+cl = BASE / "CHANGELOG.md"
+ck("changelog exists & current version", cl.exists() and ver in cl.read_text(encoding="utf-8", errors="ignore"), str(cl))
 print("ALL", len(passed), "PASS")
