@@ -178,7 +178,7 @@ tail -20 .git/local_deploy.log
 5. **改数据规则时守住不变量**：
    - 旧卷迁移幂等、`/app/data` 用户数据绝不被覆盖；
    - 每日任务不显示正确率；随机/近三年按轮且 `start_session` 清零；综合出题（custom）独立库、20/40 题、自选章节；错题本入口默认回顾、需主动点重做；
-  - 分析/复盘/画像提示词必须带「实时事实 + study_state + 近14天 active 记忆 + 近14天画像」并附 `ANTI_HALLUCINATION_RULES`；旧 study_state 自动 superseded；每日/累计分析后 `_refresh_study_state` 按 PS 真实统计重算状态；memory_update 写入 `learning_note`；
+  - 分析/复盘/画像提示词必须带「实时事实 + study_state + 近14天 active 记忆 + 近14天画像 + 今日问答记录」并附 `ANTI_HALLUCINATION_RULES`；`build_learning_context` 通过 `today_qa_context` 读取 `data/tutor/qalog.jsonl` 当日问答复盘亦纳入（历史日期不混入）；旧 study_state 自动 superseded；每日/累计分析后 `_refresh_study_state` 按 PS 真实统计重算状态；memory_update 写入 `learning_note`；
    - `redo=True` 不写 `ever_wrong`/今日错题/首答；
    - `plan_scope` 仅实质小节章节（无章首/附录）；`today_qids`/加题候选过滤 multi 与空答案；
    - 复盘/分析提示禁止每日正确率，复盘需含知识点精讲；面向学生复盘正文禁 Q 编号/题号（内部画像/记忆可留 qid），`strip_qids` 兜底。

@@ -78,6 +78,23 @@ finally:
 ver = (APP / "VERSION").read_text(encoding="utf-8").strip()
 cver = (BASE / "CONTENT_VERSION").read_text(encoding="utf-8").strip() if (BASE / "CONTENT_VERSION").exists() else ""
 ck("app/content versions", bool(ver) and bool(cver), f"app={ver} content={cver}")
+# today's QA must be included in learning context
+try:
+    from memory_store import today_qa_context
+    qt = Path(tempfile.mkdtemp(prefix="ota_ci_qa_"))
+    (qt / "tutor").mkdir(); (qt / "profile").mkdir()
+    (qt / "profile" / "learning_profile.md").write_text("- 2027-01-02（分析）：x\n", encoding="utf-8")
+    with open(qt / "tutor" / "qalog.jsonl", "w", encoding="utf-8") as f:
+        f.write('{"ts":"2027-01-01T10:00:00+08:00","question":"oldq","answer":"olda"}\n')
+        f.write('{"ts":"2027-01-02T09:00:00+08:00","question":"todayq","answer":"todaya"}\n')
+    qctx = today_qa_context(qt, "2027-01-02")
+    ms2 = MemoryStore(qt)
+    cctx = build_learning_context(ms2, qt / "profile" / "learning_profile.md", "2027-01-02")
+    ck("today qa context", "todayq" in qctx and "oldq" not in qctx and "todayq" in cctx, qctx[:40])
+    shutil.rmtree(qt, ignore_errors=True)
+except Exception as e:
+    raise
+
 cl = BASE / "CHANGELOG.md"
 ck("changelog exists & current version", cl.exists() and ver in cl.read_text(encoding="utf-8", errors="ignore"), str(cl))
 print("ALL", len(passed), "PASS")

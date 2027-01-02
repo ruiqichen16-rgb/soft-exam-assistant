@@ -260,6 +260,12 @@ def build_learning_context(mem, profile_path, today_str, since_days=14, limit=8)
         out.append(ptxt.strip() if ptxt.strip() else "（暂无近期画像动态）")
     except Exception:
         out.append("（画像读取失败）")
+    try:
+        from pathlib import Path as _P2
+        _dd = _P2(profile_path).resolve().parent.parent
+        out.append(today_qa_context(_dd, today_str))
+    except Exception:
+        out.append("【今日问答记录（问答模块）】\n（读取失败）")
     return "\n".join(out)
 
 
@@ -270,3 +276,60 @@ ANTI_HALLUCINATION_RULES = [
     "3) 区分“事实（有日期/数字依据）”“推断（标明推断）”“待确认（没有依据就写待确认）”，不要用旧印象硬推现状。",
     "4) 不重复旧报告套话；只写本次数据能支持的结论；引用旧记忆必须带日期。",
 ]
+
+
+def today_qa_context(data_dir, date_str, max_items=8, max_chars=3200):
+    """取今日问答模块记录（qalog.jsonl；缺失时回退 memory.db 的 qa），用于分析/复盘必须结合今日问答。"""
+    import json, sqlite3
+    from pathlib import Path as _P
+    data_dir = _P(data_dir)
+    date_str = str(date_str)[:10]
+    items = []
+    try:
+        qp = data_dir / "tutor" / "qalog.jsonl"
+        if qp.exists():
+            for ln in qp.read_text(encoding="utf-8", errors="ignore").splitlines():
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    j = json.loads(ln)
+                except Exception:
+                    continue
+                if str(j.get("ts") or "")[:10] != date_str:
+                    continue
+                q = str(j.get("question") or "").strip()
+                a = str(j.get("answer") or "").strip()
+                if q or a:
+                    items.append((q, a))
+    except Exception:
+        pass
+    if not items:
+        try:
+            db = data_dir / "memory.db"
+            if db.exists():
+                con = sqlite3.connect(str(db))
+                rows = con.execute(
+                    "SELECT content,created_at FROM memories WHERE kind='qa' AND (date_key=? OR substr(created_at,1,10)=?) ORDER BY id DESC LIMIT ?",
+                    (date_str, date_str, max_items)).fetchall()
+                con.close()
+                for content, ts in rows[::-1]:
+                    items.append(("", str(content)))
+        except Exception:
+            pass
+    out = ["【今日问答记录（问答模块，实时事实；分析和复盘必须结合：把今天问过但还没懂的疑点与错题/打卡一起分析）】"]
+    if not items:
+        out.append("（今日暂无问答记录）")
+        return "\n".join(out)
+    items = items[-max_items:]
+    total = 0
+    for idx, (q, a) in enumerate(items, 1):
+        q = q[:300].replace("\n", " ")
+        a = a[:500].replace("\n", " ")
+        line = f"{idx}. 问：{q or '（图片提问/未记录文字）'}\n   答：{a or '（无记录）'}"
+        if total + len(line) > max_chars:
+            out.append(f"{idx}. （后续问答过长已省略，完整见 data/tutor/qalog.jsonl）")
+            break
+        out.append(line); total += len(line)
+    out.append("（处理要求：今日问答暴露的疑问/薄弱点是分析重点；不要编造未出现的问题，但问答里已讲清的内容不要重复啰嗦。）")
+    return "\n".join(out)
